@@ -1,6 +1,6 @@
 # Architecture — G1 Sim2Sim Robustness Benchmark
 
-Status: living design, bootstrap revision 0.1 (2026-11-27).
+Status: living design, bootstrap revision 0.2 (2026-11-27).
 
 This document is the design source of truth for the benchmark. `CLAUDE.md`
 contains the day-to-day commands and conventions; this file defines the system
@@ -78,10 +78,11 @@ src/g1_description/                 ament_cmake description package
 src/g1_sim2sim/                     ament_python benchmark package
   configs/contract/g1_23dof_contract.yaml
   g1_sim2sim/contract/schema.py     Pydantic contract + math (implemented)
-  g1_sim2sim/sim/                   MuJoCo stepping, state, contacts (planned)
+  g1_sim2sim/sim/mujoco_env.py      CPU MuJoCo wrapper (implemented)
+  g1_sim2sim/ros_nodes/             ROS 2 sim node (implemented); policy/eval planned
+  launch/sim_g1_stand.launch.py     standing simulation launch (implemented)
   g1_sim2sim/policy/                ONNX session + metadata loading (planned)
   g1_sim2sim/execution/             lockstep runner + scenarios (planned)
-  g1_sim2sim/ros2/                  nodes, QoS, message adapters (planned)
   g1_sim2sim/robustness/            DR axes, LOO matrix, bisection (planned)
   g1_sim2sim/adapters/isaaclab/     metadata/parity adapter (planned)
   g1_sim2sim/results/               metrics + report writers (planned)
@@ -96,7 +97,7 @@ Rules:
 - `sim/` may import `mujoco` and `contract/`; it must not import `rclpy`.
 - `policy/` may import `onnxruntime` and `contract/`; it must not import `rclpy`.
 - `execution/` composes `sim/` and `policy/` for Fast Lockstep Mode.
-- `ros2/` adapts `execution/` primitives to DDS types/diagnostics.
+- `ros_nodes/` adapts `execution/` primitives to DDS types/diagnostics.
 - `robustness/` consumes a `BenchmarkRunner` interface, never a concrete ROS node.
 - `adapters/isaaclab/` is optional; importing the package must not require
   Isaac Lab to be installed.
@@ -165,17 +166,17 @@ box/capsule approximations and must remain positive-definite.
 
 | Index | Joint | Kp | Kd | τ limit (N·m) | q_default (rad) |
 | ---: | --- | ---: | ---: | ---: | ---: |
-| 0 | `left_hip_pitch_joint` | 100 | 2.0 | 88 | -0.10 |
+| 0 | `left_hip_pitch_joint` | 100 | 2.0 | 88 | 0.00 |
 | 1 | `left_hip_roll_joint` | 100 | 2.0 | 88 | 0.00 |
 | 2 | `left_hip_yaw_joint` | 100 | 2.0 | 88 | 0.00 |
-| 3 | `left_knee_joint` | 150 | 4.0 | 139 | 0.30 |
-| 4 | `left_ankle_pitch_joint` | 40 | 2.0 | 50 | -0.20 |
+| 3 | `left_knee_joint` | 150 | 4.0 | 139 | 0.00 |
+| 4 | `left_ankle_pitch_joint` | 300 | 6.0 | 50 | 0.00 |
 | 5 | `left_ankle_roll_joint` | 40 | 2.0 | 50 | 0.00 |
-| 6 | `right_hip_pitch_joint` | 100 | 2.0 | 88 | -0.10 |
+| 6 | `right_hip_pitch_joint` | 100 | 2.0 | 88 | 0.00 |
 | 7 | `right_hip_roll_joint` | 100 | 2.0 | 88 | 0.00 |
 | 8 | `right_hip_yaw_joint` | 100 | 2.0 | 88 | 0.00 |
-| 9 | `right_knee_joint` | 150 | 4.0 | 139 | 0.30 |
-| 10 | `right_ankle_pitch_joint` | 40 | 2.0 | 50 | -0.20 |
+| 9 | `right_knee_joint` | 150 | 4.0 | 139 | 0.00 |
+| 10 | `right_ankle_pitch_joint` | 300 | 6.0 | 50 | 0.00 |
 | 11 | `right_ankle_roll_joint` | 40 | 2.0 | 50 | 0.00 |
 | 12 | `waist_yaw_joint` | 100 | 2.0 | 88 | 0.00 |
 | 13 | `waist_roll_joint` | 100 | 2.0 | 88 | 0.00 |
@@ -190,7 +191,11 @@ box/capsule approximations and must remain positive-definite.
 | 22 | `right_elbow_joint` | 40 | 1.0 | 25 | 0.00 |
 
 The armature (`0.01`), joint damping (`0.1`), and friction loss (`0.05`) in the
-MJCF are physical model parameters, not a substitute for the policy PD law.
+MJCF are physical model parameters, not a substitute for the policy PD law. The
+home/default pose is a straight-leg stance (all `q_default = 0`) with the soles
+flat at `z = 0`; the ankle-pitch gains are intentionally high (`Kp = 300`,
+`Kd = 6`) so the passive zero-action PD hold remains a stable inverted pendulum
+for the benchmark initialization. Policies must use this same contract PD law.
 
 ## 6. Observation contract: 78 dimensions
 
@@ -297,6 +302,12 @@ Reset uses the MJCF `home` keyframe, zeroes `qvel`, sets `prev_action = 0`, and
 seeds every random source from the run seed. No wall-clock value participates in
 observation, control, or success evaluation.
 
+This loop is implemented by `G1MujocoSim.step()` in
+`g1_sim2sim/sim/mujoco_env.py`; the ROS simulation node delegates to the same
+wrapper. The wrapper validates that the MJCF home keyframe matches contract
+`q_default`, the MJCF timestep matches `physics_dt`, and the MJCF joint/actuator
+order matches the contract.
+
 ## 9. Dual-mode execution architecture
 
 ### 9.1 Shared core
@@ -341,14 +352,18 @@ for control_step in range(horizon_control):
 
 ### 9.3 ROS 2 Jazzy Graph Mode
 
-Four cooperating nodes (planned package `g1_sim2sim.ros2`):
+Four cooperating nodes (planned package `g1_sim2sim.ros_nodes`):
 
 | Node | Responsibility |
 | --- | --- |
-| `g1_sim_node` | owns `MjModel`/`MjData`, advances 1 kHz, publishes state/IMU/clock, applies commands and disturbances |
+| `g1_sim_node` | owns `MjModel`/`MjData`, advances 1 kHz, publishes state/IMU/fall status/clock, applies commands and disturbances |
 | `g1_policy_node` | builds the 78-D observation, runs ONNX once per new synchronized state, publishes raw actions |
 | `g1_disturbance_node` | schedules and publishes disturbance wrenches |
 | `g1_eval_node` | orchestrates episodes, detects falls, records metrics/traces |
+
+Implemented subset: `mujoco_sim_node` plays the `g1_sim_node` role and
+`sim_g1_stand.launch.py` starts it. The policy, disturbance, and evaluator nodes
+remain planned; the topic contract below is the target for those nodes.
 
 Topic contract:
 
@@ -358,6 +373,7 @@ Topic contract:
 | `/g1/joint_states` | `sensor_msgs/msg/JointState` | sim → policy/eval | 50 Hz | 23 names in canonical order; `position=q`, `velocity=dq`, `effort=tau` |
 | `/g1/imu` | `sensor_msgs/msg/Imu` | sim → policy/eval | 50 Hz | orientation `framequat` (w,x,y,z fields), angular velocity `gyro`, linear acceleration `accelerometer` |
 | `/g1/joint_cmd` | `std_msgs/msg/Float64MultiArray` | policy → sim | 50 Hz | exactly 23 raw actions, canonical order; sim applies the PD law |
+| `/g1/is_fallen` | `std_msgs/msg/Bool` | sim → eval | 50 Hz | `True` when pelvis height < 0.35 m or gravity tilt > 60° |
 | `/g1/disturbance_cmd` | `geometry_msgs/msg/WrenchStamped` | disturbance → sim | event / ≤50 Hz | wrench in `pelvis` frame, applied at pelvis COM; zero clears |
 | `/clock` | `rosgraph_msgs/msg/Clock` | sim → all | 1 kHz / 50 Hz | simulation time for `use_sim_time` |
 
@@ -607,9 +623,11 @@ divergence source if the platform cannot guarantee it).
 | 23-DoF G1 MJCF + scene | implemented |
 | 78-D observation contract + Pydantic schema | implemented |
 | Quaternion, projected-gravity, observation, PD helpers | implemented |
-| Contract test suite (6 tests) | implemented, passing |
-| Fast Lockstep runner + ONNX runtime | planned |
-| ROS 2 nodes / launch / QoS | planned |
+| CPU MuJoCo wrapper (`G1MujocoSim`, `G1SimState`) | implemented, 1 kHz/50 Hz tested |
+| `mujoco_sim_node` + standing launch file | implemented, launch-smoke verified |
+| Contract + simulator test suite (14 tests) | implemented, passing |
+| Fast Lockstep runner CLI + ONNX runtime | planned |
+| ROS 2 policy/disturbance/evaluator nodes | planned |
 | 7-axis DR and LOO policies | planned (evaluation interface designed here) |
 | Bisection radius engine | planned (algorithm specified here) |
 | Isaac Lab adapter / parity harness | planned |

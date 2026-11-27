@@ -21,7 +21,7 @@ joints:
     kp: 100.0
     kd: 2.0
     tau_limit: 88.0
-    q_default: -0.10
+    q_default: 0.0
   - name: left_hip_roll_joint
     kp: 100.0
     kd: 2.0
@@ -36,12 +36,12 @@ joints:
     kp: 150.0
     kd: 4.0
     tau_limit: 139.0
-    q_default: 0.30
+    q_default: 0.0
   - name: left_ankle_pitch_joint
-    kp: 40.0
-    kd: 2.0
+    kp: 300.0
+    kd: 6.0
     tau_limit: 50.0
-    q_default: -0.20
+    q_default: 0.0
   - name: left_ankle_roll_joint
     kp: 40.0
     kd: 2.0
@@ -51,7 +51,7 @@ joints:
     kp: 100.0
     kd: 2.0
     tau_limit: 88.0
-    q_default: -0.10
+    q_default: 0.0
   - name: right_hip_roll_joint
     kp: 100.0
     kd: 2.0
@@ -66,12 +66,12 @@ joints:
     kp: 150.0
     kd: 4.0
     tau_limit: 139.0
-    q_default: 0.30
+    q_default: 0.0
   - name: right_ankle_pitch_joint
-    kp: 40.0
-    kd: 2.0
+    kp: 300.0
+    kd: 6.0
     tau_limit: 50.0
-    q_default: -0.20
+    q_default: 0.0
   - name: right_ankle_roll_joint
     kp: 40.0
     kd: 2.0

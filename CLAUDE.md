@@ -37,11 +37,15 @@ Remote: <https://github.com/KuNaL8103/G1-sim2sim_benchmark>
 │   └── g1_sim2sim/                # ament_python; benchmark core
 │       ├── configs/contract/g1_23dof_contract.yaml
 │       ├── g1_sim2sim/contract/schema.py
+│       ├── g1_sim2sim/sim/mujoco_env.py
+│       ├── g1_sim2sim/ros_nodes/mujoco_sim_node.py
+│       ├── launch/sim_g1_stand.launch.py
 │       ├── package.xml
 │       ├── setup.cfg
 │       └── setup.py
 ├── tests/
-│   └── test_01_contract.py
+│   ├── test_01_contract.py
+│   └── test_02_mujoco_sim.py
 └── results/                       # generated benchmark outputs; cache ignored
 ```
 
@@ -53,7 +57,7 @@ Always source the ROS 2 distribution before building:
 source /opt/ros/jazzy/setup.bash
 colcon build --symlink-install
 source install/setup.bash
-pytest tests/test_01_contract.py -v
+pytest tests/test_01_contract.py tests/test_02_mujoco_sim.py -v
 ```
 
 One-liner from a clean shell:
@@ -62,7 +66,7 @@ One-liner from a clean shell:
 source /opt/ros/jazzy/setup.bash && \
 colcon build --symlink-install && \
 source install/setup.bash && \
-pytest tests/test_01_contract.py -v
+pytest tests/test_01_contract.py tests/test_02_mujoco_sim.py -v
 ```
 
 Useful variants:
@@ -71,8 +75,13 @@ Useful variants:
 # Rebuild a single package
 colcon build --symlink-install --packages-select g1_sim2sim
 
-# Run the whole test suite once more tests exist
+# Run the whole test suite
 pytest -q
+
+# Launch the standing simulation and inspect it
+ros2 launch g1_sim2sim sim_g1_stand.launch.py
+ros2 topic echo /g1/joint_states --once
+ros2 service call /g1/reset_sim std_srvs/srv/Trigger {}
 
 # Confirm MuJoCo compiles the installed scene
 python3 -c "import mujoco; mujoco.MjModel.from_xml_path('install/g1_description/share/g1_description/mjcf/scene.xml')"
@@ -210,6 +219,9 @@ the ROS bridge or ONNX runner.
   78-D contract, MJCF compilation and naming, quaternion/gravity conventions,
   deterministic observation assembly, sidecar round-trip + rejection, and PD
   torque clipping.
+- `tests/test_02_mujoco_sim.py` covers the CPU MuJoCo wrapper and ROS 2 node:
+  reset/stand stability, decimation timing, bitwise determinism, fall detection,
+  torque saturation, topic publication, command intake, and the reset service.
 - Add tests with each feature. Keep tests deterministic and independent of wall
   clock; prefer golden traces and fixed seeds.
 - If `pytest` cannot find `g1_sim2sim`, the workspace was not sourced; run
@@ -227,19 +239,32 @@ Implemented:
 - Self-contained 23-DoF G1 MJCF (`mjcf/g1_23dof.xml`, `mjcf/scene.xml`) with a
   floating pelvis at 0.78 m, 35.0 kg total mass, canonical joint order, 23
   torque actuators, pelvis IMU sensors (`framequat`, `gyro`, `accelerometer`,
-  `framelinvel`), and a `home` keyframe.
+  `framelinvel`), and a `home` keyframe. The default pose is a straight-leg
+  stance (`q_default = 0`) with flat soles; ankle-pitch gains are `Kp=300`,
+  `Kd=6` so the passive zero-action hold is stable.
 - Versioned 78-D observation contract YAML, Pydantic v2 schema (`G1Contract`,
   `JointContractSpec`, `ObservationLayoutSpec`, `PolicyMetadataSidecar`),
   quaternion/projected-gravity/observation assembly utilities, and clipped PD
   torque calculation.
-- `tests/test_01_contract.py`: 6/6 tests passing after
-  `colcon build --symlink-install`, `source install/setup.bash`, and
-  `pytest tests/test_01_contract.py`.
+- `G1MujocoSim` / `G1SimState` in `sim/mujoco_env.py`: headless CPU MuJoCo,
+  1 kHz physics / 50 Hz policy decimation, contract PD torque at every physics
+  substep, IMU/body-frame state, 78-D observation assembly, deterministic reset,
+  fall detection, and per-substep torque-peak diagnostics.
+- `mujoco_sim_node` in `ros_nodes/mujoco_sim_node.py`: publishes
+  `/g1/joint_states`, `/g1/imu`, `/g1/is_fallen`; subscribes `/g1/joint_cmd`;
+  provides `/g1/reset_sim`; parameters `control_rate_hz=50.0` and
+  `enable_timer=True`.
+- `sim_g1_stand.launch.py` installed under the package share and verified to
+  start cleanly, publish all three topics, hold the stand, and handle SIGINT.
+- Tests: `tests/test_01_contract.py` + `tests/test_02_mujoco_sim.py` = 14/14
+  passing after `colcon build --symlink-install`, `source install/setup.bash`,
+  and `pytest tests/test_01_contract.py tests/test_02_mujoco_sim.py`. The
+  zero-action hold also passed a 60 s manual stability check.
 
 Not yet implemented (planned; see `docs/ARCHITECTURE.md`):
 
-- Fast Lockstep Python simulator runner and ONNX policy runtime.
-- ROS 2 Jazzy nodes/launch files for the five benchmark topics.
+- Fast Lockstep runner CLI and ONNX policy runtime.
+- ROS 2 policy, disturbance, and evaluator nodes; benchmark launch graph.
 - Seven-axis DR engine, LOO policy variants, disturbance schedules.
 - Bisection robustness-radius engine and result/report generation.
 - Isaac Lab cross-engine adapter and parity harness.

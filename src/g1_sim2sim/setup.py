@@ -1,3 +1,5 @@
+from glob import glob
+
 from setuptools import find_packages, setup
 
 package_name = "g1_sim2sim"
@@ -13,8 +15,10 @@ setup(
             "share/" + package_name + "/configs/contract",
             ["configs/contract/g1_23dof_contract.yaml"],
         ),
+        ("share/" + package_name + "/launch", glob("launch/*.launch.py")),
     ],
     install_requires=[
+        "mujoco>=3.2",
         "numpy",
         "pydantic>=2",
         "PyYAML",
@@ -25,5 +29,9 @@ setup(
     maintainer_email="kunaldabbe2003@gmail.com",
     description="Sim2sim robustness benchmark core for the 23-DoF Unitree G1.",
     license="Apache-2.0",
-    entry_points={"console_scripts": []},
+    entry_points={
+        "console_scripts": [
+            "mujoco_sim_node = g1_sim2sim.ros_nodes.mujoco_sim_node:main",
+        ],
+    },
 )

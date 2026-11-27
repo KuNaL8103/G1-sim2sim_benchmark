@@ -214,12 +214,13 @@
 
   <keyframe>
     <!-- 7 free-joint qpos + 23 canonical joint qpos. Loaded by the simulator
-         as the deterministic initial state. -->
+         as the deterministic initial state. Straight legs keep the feet flat
+         on the floor at the 0.78 m standing height. -->
     <key
       name="home"
       qpos="0 0 0.78 1 0 0 0
-            -0.10 0 0 0.30 -0.20 0
-            -0.10 0 0 0.30 -0.20 0
+            0 0 0 0 0 0
+            0 0 0 0 0 0
             0 0 0
             0 0 0 0
             0 0 0 0"/>

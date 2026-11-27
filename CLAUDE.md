@@ -45,6 +45,7 @@ Remote: <https://github.com/KuNaL8103/G1-sim2sim_benchmark>
 │       ├── g1_sim2sim/train/mjlab_wrapper.py
 │       ├── g1_sim2sim/export/onnx_exporter.py
 │       ├── g1_sim2sim/inference/onnx_runner.py
+│       ├── g1_sim2sim/parity/golden_trace.py
 │       ├── launch/sim_g1_stand.launch.py
 │       ├── package.xml
 │       ├── setup.cfg
@@ -53,8 +54,10 @@ Remote: <https://github.com/KuNaL8103/G1-sim2sim_benchmark>
 │   ├── test_01_contract.py
 │   ├── test_02_mujoco_sim.py
 │   ├── test_03_dr_and_trainer.py
-│   └── test_04_onnx_export_runner.py
+│   ├── test_04_onnx_export_runner.py
+│   └── test_05_golden_trace_parity.py
 ├── artifacts/policies/            # exported .onnx + .onnx.meta.json family
+├── artifacts/golden_traces/       # seven seed-101 .npz traces + JSON summaries
 └── results/                       # generated benchmark outputs; cache ignored
 ```
 
@@ -66,7 +69,7 @@ Always source the ROS 2 distribution before building:
 source /opt/ros/jazzy/setup.bash
 colcon build --symlink-install
 source install/setup.bash
-pytest tests/test_01_contract.py tests/test_02_mujoco_sim.py tests/test_03_dr_and_trainer.py tests/test_04_onnx_export_runner.py -v
+pytest tests/test_01_contract.py tests/test_02_mujoco_sim.py tests/test_03_dr_and_trainer.py tests/test_04_onnx_export_runner.py tests/test_05_golden_trace_parity.py -v
 ```
 
 One-liner from a clean shell:
@@ -75,7 +78,7 @@ One-liner from a clean shell:
 source /opt/ros/jazzy/setup.bash && \
 colcon build --symlink-install && \
 source install/setup.bash && \
-pytest tests/test_01_contract.py tests/test_02_mujoco_sim.py tests/test_03_dr_and_trainer.py tests/test_04_onnx_export_runner.py -v
+pytest tests/test_01_contract.py tests/test_02_mujoco_sim.py tests/test_03_dr_and_trainer.py tests/test_04_onnx_export_runner.py tests/test_05_golden_trace_parity.py -v
 ```
 
 Useful variants:
@@ -89,6 +92,9 @@ pytest -q
 
 # Export all 7 variants x 3 seeds to artifacts/policies
 ros2 run g1_sim2sim g1_export_policies
+
+# Record all 7 seed-101 golden traces and verify Sim2Sim parity
+ros2 run g1_sim2sim g1_verify_parity
 
 # Launch the standing simulation and inspect it
 ros2 launch g1_sim2sim sim_g1_stand.launch.py
@@ -247,6 +253,10 @@ the ROS bridge or ONNX runner.
   nontrivial normalization, PyTorch↔ONNX parity, bitwise runtime determinism,
   SHA/sidecar tamper rejection, contract-mismatch rejection, inference latency,
   and the 21-artifact family plus an ONNX closed-loop rollout.
+- `tests/test_05_golden_trace_parity.py` covers trace file completeness,
+  teacher-forced observation/action parity, 100-step closed-loop rollout parity,
+  joint-order/quaternion/decimation fault detection, and family-wide parity for
+  all seven seed-101 variants.
 - Add tests with each feature. Keep tests deterministic and independent of wall
   clock; prefer golden traces and fixed seeds.
 - If `pytest` cannot find `g1_sim2sim`, the workspace was not sourced; run
@@ -305,10 +315,20 @@ Implemented:
 - `inference/onnx_runner.py`: deterministic single-thread CPU `OnnxPolicyRunner`
   with sidecar/contract validation, SHA-256 tamper detection, 1-D/batched
   prediction, and ONNX/PyTorch parity better than `1e-6`.
+- `parity/golden_trace.py`: records deterministic PyTorch traces on nominal
+  `baseline_none` physics with the full 78-D contract, runs teacher-forced and
+  pure 100-step closed-loop verification against `G1MujocoSim` +
+  `OnnxPolicyRunner`, supports fault-injection hooks, and writes compressed
+  traces plus SHA-256/contract JSON summaries.
+- `ros2 run g1_sim2sim g1_verify_parity` generated all seven seed-101 traces in
+  `artifacts/golden_traces/` and reports PASS for every variant. Teacher
+  observation error is 0; teacher action error is ≈`1.2e-6`; closed-loop
+  observation/action error is ≤`2.2e-6` at `atol=1e-5`.
 - Tests: `test_01_contract.py` + `test_02_mujoco_sim.py` +
-  `test_03_dr_and_trainer.py` + `test_04_onnx_export_runner.py` = 30/30 passing
-  after `colcon build --symlink-install`, `source install/setup.bash`, and
-  `pytest`. The zero-action hold also passed a 60 s manual stability check.
+  `test_03_dr_and_trainer.py` + `test_04_onnx_export_runner.py` +
+  `test_05_golden_trace_parity.py` = 38/38 passing after
+  `colcon build --symlink-install`, `source install/setup.bash`, and `pytest`.
+  The zero-action hold also passed a 60 s manual stability check.
 
 Not yet implemented (planned; see `docs/ARCHITECTURE.md`):
 

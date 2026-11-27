@@ -37,6 +37,7 @@ setup(
         "console_scripts": [
             "mujoco_sim_node = g1_sim2sim.ros_nodes.mujoco_sim_node:main",
             "g1_export_policies = g1_sim2sim.export.onnx_exporter:main",
+            "g1_verify_parity = g1_sim2sim.parity.golden_trace:main",
         ],
     },
 )

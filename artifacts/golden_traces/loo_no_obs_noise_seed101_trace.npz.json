@@ -1,0 +1,7 @@
+{
+  "variant_name": "loo_no_obs_noise",
+  "seed": 101,
+  "num_steps": 100,
+  "trace_sha256": "ca3965b34a652b33e13dfbfe7c58a3998fbbd5aebecbffa22495c6c4429ce32a",
+  "contract_sha256": "2fe8a6e140ab6efdebf140ba567c511527c8dd033801d6ed84ba038ee906d16c"
+}

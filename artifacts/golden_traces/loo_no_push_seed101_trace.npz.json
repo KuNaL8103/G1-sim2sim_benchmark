@@ -1,0 +1,7 @@
+{
+  "variant_name": "loo_no_push",
+  "seed": 101,
+  "num_steps": 100,
+  "trace_sha256": "723af9e14d5a453840a1768ce5825dd68d2881d26e2f246f89659a2f717550c3",
+  "contract_sha256": "2fe8a6e140ab6efdebf140ba567c511527c8dd033801d6ed84ba038ee906d16c"
+}

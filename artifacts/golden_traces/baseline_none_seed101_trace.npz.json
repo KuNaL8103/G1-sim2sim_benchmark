@@ -1,0 +1,7 @@
+{
+  "variant_name": "baseline_none",
+  "seed": 101,
+  "num_steps": 100,
+  "trace_sha256": "4f73e7f67db6bc02e75c21d1bb84057f3f5b9dd3fe44d05a76974ad61c52cace",
+  "contract_sha256": "2fe8a6e140ab6efdebf140ba567c511527c8dd033801d6ed84ba038ee906d16c"
+}

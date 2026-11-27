@@ -113,7 +113,6 @@ class G1MujocoSim:
         self._num_joints = self.contract.num_joints
         self._qpos_joint_slice = slice(7, 7 + self._num_joints)
         self._qvel_joint_slice = slice(6, 6 + self._num_joints)
-        self._gyro_slice = self._sensor_slice("imu_gyro", 3)
         self._accel_slice = self._sensor_slice("imu_accel", 3)
 
         if not math.isclose(
@@ -270,9 +269,10 @@ class G1MujocoSim:
 
         lin_vel_world = np.asarray(self.data.qvel[0:3], dtype=np.float64).copy()
         base_lin_vel_body = quat_rotate_inverse_wxyz(quat, lin_vel_world)
-        base_ang_vel_body = np.asarray(
-            self.data.sensordata[self._gyro_slice], dtype=np.float64
-        ).copy()
+        # Free-joint rotational velocity is already in the pelvis body frame.
+        # Using qvel (not the lagging gyro sensordata) keeps observations
+        # state-consistent for teacher-forced golden-trace replay.
+        base_ang_vel_body = np.asarray(self.data.qvel[3:6], dtype=np.float64).copy()
         base_lin_acc_body = np.asarray(
             self.data.sensordata[self._accel_slice], dtype=np.float64
         ).copy()

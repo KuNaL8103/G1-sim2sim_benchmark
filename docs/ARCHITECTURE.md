@@ -1,6 +1,6 @@
 # Architecture — G1 Sim2Sim Robustness Benchmark
 
-Status: living design, bootstrap revision 0.4 (2026-11-27).
+Status: living design, bootstrap revision 0.5 (2026-11-27).
 
 This document is the design source of truth for the benchmark. `CLAUDE.md`
 contains the day-to-day commands and conventions; this file defines the system
@@ -86,6 +86,7 @@ src/g1_sim2sim/                     ament_python benchmark package
   g1_sim2sim/train/mjlab_wrapper.py bridge + policy family generator (implemented)
   g1_sim2sim/export/onnx_exporter.py checkpoint -> ONNX + sidecar (implemented)
   g1_sim2sim/inference/onnx_runner.py deterministic ORT runner (implemented)
+  g1_sim2sim/parity/golden_trace.py trace recorder + verifier (implemented)
   launch/sim_g1_stand.launch.py     standing simulation launch (implemented)
   g1_sim2sim/policy/                ONNX session + metadata loading (planned)
   g1_sim2sim/execution/             lockstep runner + scenarios (planned)
@@ -93,8 +94,9 @@ src/g1_sim2sim/                     ament_python benchmark package
   g1_sim2sim/adapters/isaaclab/     metadata/parity adapter (planned)
   g1_sim2sim/results/               metrics + report writers (planned)
 
-tests/                              contract, sim/ROS, DR/trainer, ONNX suites
+tests/                              contract, sim/ROS, DR/trainer, ONNX, parity suites
 artifacts/policies/                 21 exported ONNX + metadata sidecars
+artifacts/golden_traces/            seven seed-101 golden traces + JSON summaries
 results/                            generated run outputs; cache is git-ignored
 ```
 
@@ -106,6 +108,8 @@ Rules:
 - `export/` may import `torch`, `onnx`, and the training/contract modules.
 - `inference/` may import `onnxruntime`, NumPy, and `contract/`; it must not
   import `torch` or `rclpy`.
+- `parity/` may import `torch`, `mujoco`, the trainer, the sim, and the ONNX
+  runner; it must not import `rclpy`.
 - `policy/` may import `onnxruntime` and `contract/`; it must not import `rclpy`.
 - `execution/` composes `sim/` and `policy/` for Fast Lockstep Mode.
 - `ros_nodes/` adapts `execution/` primitives to DDS types/diagnostics.
@@ -490,6 +494,40 @@ A parity test must:
 4. Report divergence budgets separately for pure functions (exact), lockstep
    physics (bit-level), and ROS graph (timestamp/scheduling tolerance).
 
+### 9.6 Golden-trace Sim2Sim parity
+
+`g1_sim2sim/parity/golden_trace.py` records a deterministic reference trace from
+the PyTorch checkpoint on nominal (`baseline_none`) MuJoCo physics:
+
+- 100 control steps = 2.0 s = 2000 physics substeps.
+- Per step: pre/post `qpos` (30), `qvel` (29), pre `prev_action` (23),
+  `cmd_vel` (3), observation (78), action (23), applied torque (23), pelvis
+  quaternion (4), and fall status.
+- The default command schedule is 35 steps forward, 35 steps combined
+  forward/lateral/yaw, and 30 steps reverse/lateral/yaw.
+- A compressed `.npz` plus `.npz.json` records variant, seed, steps, trace
+  SHA-256, and contract SHA-256.
+
+`verify_sim2sim_parity` performs two passes:
+
+1. **Teacher-forced single-step:** restore each recorded `(qpos, qvel,
+   prev_action)`, compute the simulator observation, run the ONNX policy, and
+   compare against the trace observation/action.
+2. **Pure closed-loop rollout:** reset once to the first state, then run all
+   steps with the ONNX policy and compare observations, actions, post-step
+   `qpos`, and applied torque to the golden trace.
+
+Fault-injection hooks `obs_transform`, `action_transform`, and
+`decimation_override` intentionally exercise joint permutations, quaternion
+order errors, and timing mismatches. Any teacher/rollout observation or action
+error at or above `atol` marks the report failed with a clear reason.
+
+The CLI `ros2 run g1_sim2sim g1_verify_parity` records all seven seed-101
+traces into `artifacts/golden_traces/`, evaluates each variant's ONNX policy,
+and exits non-zero unless every variant passes. Current measurements: teacher
+observation error exactly zero, teacher action error ≈`1.2e-6`, and closed-loop
+observation/action error ≤`2.2e-6` for all seven variants at `atol=1e-5`.
+
 ## 10. Domain randomization: five training factors, seven configs
 
 ### 10.1 Training-factor schema
@@ -556,8 +594,10 @@ feedback gains:
 - `mass_com`: extra torso/hip pitch gravity compensation.
 - `friction`: bounded horizontal feedforward amplitude.
 - `actuator_pd`: additional joint position/velocity feedback.
-- `obs_noise`: attenuated derivative feedback plus `prev_action` smoothing;
-  its LOO counterpart and `baseline_none` use aggressive unsmoothed derivatives.
+- `obs_noise`: attenuated derivative feedback plus a 0.2 `prev_action` filter.
+  `loo_no_obs_noise` and `baseline_none` retain a slightly higher derivative
+  gain (0.55× vs 0.5× scale) while keeping the 0.2 numerical filter needed for
+  long-horizon Sim2Sim parity.
 
 This mode is a deterministic calibration/regression path for the benchmark
 pipeline, not a substitute for a real mjlab/Isaac Lab training run. A real
@@ -754,7 +794,9 @@ divergence source if the platform cannot guarantee it).
 | Folded-normalizer ONNX exporter + metadata sidecars | implemented, checker + SHA verified |
 | Deterministic single-thread `OnnxPolicyRunner` | implemented, parity < 1e-6 |
 | 21-policy ONNX artifact family (`artifacts/policies`) | implemented, 7 variants × 3 seeds |
-| Contract + sim/ROS + DR/trainer + ONNX suite (30 tests) | implemented, passing |
+| Golden-trace recorder + teacher/closed-loop verifier | implemented, all 7 variants < 1e-5 |
+| Seven seed-101 golden traces (`artifacts/golden_traces`) | implemented |
+| Contract + sim/ROS + DR/trainer + ONNX + parity suite (38 tests) | implemented, passing |
 | Fast Lockstep runner CLI wired to ONNX | planned |
 | ROS 2 policy/disturbance/evaluator nodes | planned |
 | Seven evaluation disturbance axes + sampler | planned (mapped in section 10.4) |

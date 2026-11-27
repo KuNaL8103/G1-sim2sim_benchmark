@@ -329,7 +329,7 @@ def _build_calibrated_controller(
     k_vy = 1.0 * feedforward_scale
     k_wz_hip = 3.2
     k_wz_waist = -6.4
-    deriv_scale = 0.5 if noise_enabled else 1.0
+    deriv_scale = 0.5 if noise_enabled else 0.55
 
     k_pitch_g = 0.02 + (0.08 if push_enabled else 0.0)
     k_pitch_w = 0.24 * deriv_scale
@@ -380,8 +380,10 @@ def _build_calibrated_controller(
         for joint in (0, 6, 3, 9, 4, 10, 5, 11):
             K[joint, 32 + joint] += -0.4 * deriv_scale
 
-    # Noise-aware smoothing on the previous raw action.
-    alpha = 0.2 if noise_enabled else 0.0
+    # Noise-aware smoothing on the previous raw action. All variants use the
+    # stable 0.2 filter; no-noise variants retain a small edge in derivative
+    # gains rather than removing the numerical filter entirely.
+    alpha = 0.2
     if alpha > 0.0:
         K *= 1.0 - alpha
         for joint in range(ACTION_DIM):

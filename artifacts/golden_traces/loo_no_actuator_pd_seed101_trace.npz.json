@@ -1,0 +1,7 @@
+{
+  "variant_name": "loo_no_actuator_pd",
+  "seed": 101,
+  "num_steps": 100,
+  "trace_sha256": "4808847647e5d716506ac490c7a1edfb81301c3c068eff8c5618be45d2fa32ea",
+  "contract_sha256": "2fe8a6e140ab6efdebf140ba567c511527c8dd033801d6ed84ba038ee906d16c"
+}

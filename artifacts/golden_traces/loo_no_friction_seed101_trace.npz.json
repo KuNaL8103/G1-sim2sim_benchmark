@@ -1,0 +1,7 @@
+{
+  "variant_name": "loo_no_friction",
+  "seed": 101,
+  "num_steps": 100,
+  "trace_sha256": "25a0a4c238d168787b8d6e26d0bf8825bdb50e7d309e0f1cb5706ba4ddf5618d",
+  "contract_sha256": "2fe8a6e140ab6efdebf140ba567c511527c8dd033801d6ed84ba038ee906d16c"
+}

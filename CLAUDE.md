@@ -10,7 +10,8 @@ first, then in code and tests.
 A sim-to-sim robustness benchmark for 23-DoF Unitree G1 humanoid locomotion
 policies. The project compares policies trained in Isaac Lab / mjlab against a
 standalone MuJoCo runtime, exposes a ROS 2 Jazzy graph for integration, and
-measures robustness along seven disturbance axes with a bisection radius engine.
+measures robustness along seven evaluation disturbance axes using five-factor
+LOO domain-randomization policies.
 
 Target platform:
 
@@ -36,16 +37,20 @@ Remote: <https://github.com/KuNaL8103/G1-sim2sim_benchmark>
 │   │       └── scene.xml
 │   └── g1_sim2sim/                # ament_python; benchmark core
 │       ├── configs/contract/g1_23dof_contract.yaml
+│       ├── configs/dr/*.yaml      # 7 five-factor DR variants
 │       ├── g1_sim2sim/contract/schema.py
 │       ├── g1_sim2sim/sim/mujoco_env.py
 │       ├── g1_sim2sim/ros_nodes/mujoco_sim_node.py
+│       ├── g1_sim2sim/train/dr_config.py
+│       ├── g1_sim2sim/train/mjlab_wrapper.py
 │       ├── launch/sim_g1_stand.launch.py
 │       ├── package.xml
 │       ├── setup.cfg
 │       └── setup.py
 ├── tests/
 │   ├── test_01_contract.py
-│   └── test_02_mujoco_sim.py
+│   ├── test_02_mujoco_sim.py
+│   └── test_03_dr_and_trainer.py
 └── results/                       # generated benchmark outputs; cache ignored
 ```
 
@@ -57,7 +62,7 @@ Always source the ROS 2 distribution before building:
 source /opt/ros/jazzy/setup.bash
 colcon build --symlink-install
 source install/setup.bash
-pytest tests/test_01_contract.py tests/test_02_mujoco_sim.py -v
+pytest tests/test_01_contract.py tests/test_02_mujoco_sim.py tests/test_03_dr_and_trainer.py -v
 ```
 
 One-liner from a clean shell:
@@ -66,7 +71,7 @@ One-liner from a clean shell:
 source /opt/ros/jazzy/setup.bash && \
 colcon build --symlink-install && \
 source install/setup.bash && \
-pytest tests/test_01_contract.py tests/test_02_mujoco_sim.py -v
+pytest tests/test_01_contract.py tests/test_02_mujoco_sim.py tests/test_03_dr_and_trainer.py -v
 ```
 
 Useful variants:
@@ -87,20 +92,21 @@ ros2 service call /g1/reset_sim std_srvs/srv/Trigger {}
 python3 -c "import mujoco; mujoco.MjModel.from_xml_path('install/g1_description/share/g1_description/mjcf/scene.xml')"
 ```
 
-Python dependencies (`numpy`, `mujoco`, `pydantic>=2`, `PyYAML`, `pytest`) are not
-installed by `colcon`. On PEP 668 systems, prefer a virtual environment with
-`--system-site-packages` so ROS 2 Python packages remain visible:
+Python dependencies (`numpy`, `mujoco`, `pydantic>=2`, `PyYAML`, `pytest`, `torch`)
+are not installed by `colcon`. On PEP 668 systems, prefer a virtual environment
+with `--system-site-packages` so ROS 2 Python packages remain visible:
 
 ```bash
 python3 -m venv --system-site-packages .venv
 source .venv/bin/activate
-python -m pip install mujoco "pydantic>=2" PyYAML pytest
+python -m pip install mujoco "pydantic>=2" PyYAML pytest torch
 ```
 
 If `pip` insists on PEP 668, the current user-site fallback is
-`python3 -m pip install --user --break-system-packages mujoco "pydantic>=2"`; this
-writes to `~/.local` and does not modify `/usr`. Do not modify the system Python
-to work around packaging errors.
+`python3 -m pip install --user --break-system-packages mujoco "pydantic>=2" torch`;
+this writes to `~/.local` and does not modify `/usr`. Do not modify the system
+Python to work around packaging errors. This machine already has CPU-capable
+PyTorch 2.6.
 
 ## Coding conventions
 
@@ -222,6 +228,10 @@ the ROS bridge or ONNX runner.
 - `tests/test_02_mujoco_sim.py` covers the CPU MuJoCo wrapper and ROS 2 node:
   reset/stand stability, decimation timing, bitwise determinism, fall detection,
   torque saturation, topic publication, command intake, and the reset service.
+- `tests/test_03_dr_and_trainer.py` covers the seven DR configs, five-factor LOO
+  matrix, bridge mutation/restore behavior, MLP forward pass, checkpoint
+  generation/determinism, three-axis closed-loop command response, and schema
+  validation.
 - Add tests with each feature. Keep tests deterministic and independent of wall
   clock; prefer golden traces and fixed seeds.
 - If `pytest` cannot find `g1_sim2sim`, the workspace was not sourced; run
@@ -256,16 +266,28 @@ Implemented:
   `enable_timer=True`.
 - `sim_g1_stand.launch.py` installed under the package share and verified to
   start cleanly, publish all three topics, hold the stand, and handle SIGINT.
-- Tests: `tests/test_01_contract.py` + `tests/test_02_mujoco_sim.py` = 14/14
-  passing after `colcon build --symlink-install`, `source install/setup.bash`,
-  and `pytest tests/test_01_contract.py tests/test_02_mujoco_sim.py`. The
-  zero-action hold also passed a 60 s manual stability check.
+- Five-factor DR schema (`DRFactorSpec` base + factor specs, `DRVariantConfig`)
+  with seven YAML configs: `baseline_none`, `full_dr`, and five `loo_no_*`
+  variants. The package share installs `configs/dr/*.yaml`.
+- `MjlabEnvironmentBridge`: restores nominal MJCF/model values on reset,
+  applies friction, torso mass/CoM, PD gain/torque, scheduled pelvis xy push
+  impulses, and seeded observation noise only for enabled factors. Optional
+  `mjlab` discovery/adapter hook; deterministic CPU `G1MujocoSim` default.
+- `RunningMeanStdNormalizer`, `G1ActorMLP`, and the `fast_calibrated`
+  `train_or_generate_family` checkpoint generator. Checkpoints include actor and
+  normalizer state dicts, variant/seed metadata, DR config, and contract hash.
+  `full_dr_seed101.pt` tracks forward, lateral, and yaw commands in closed loop
+  without falling.
+- Tests: `test_01_contract.py` + `test_02_mujoco_sim.py` +
+  `test_03_dr_and_trainer.py` = 22/22 passing after
+  `colcon build --symlink-install`, `source install/setup.bash`, and
+  `pytest tests/test_01_contract.py tests/test_02_mujoco_sim.py tests/test_03_dr_and_trainer.py`.
+  The zero-action hold also passed a 60 s manual stability check.
 
 Not yet implemented (planned; see `docs/ARCHITECTURE.md`):
 
 - Fast Lockstep runner CLI and ONNX policy runtime.
 - ROS 2 policy, disturbance, and evaluator nodes; benchmark launch graph.
-- Seven-axis DR engine, LOO policy variants, disturbance schedules.
-- Bisection robustness-radius engine and result/report generation.
+- Seven-axis evaluation disturbance sampler and bisection radius engine.
+- Results/report generation, CI, packaging, and benchmark CLI.
 - Isaac Lab cross-engine adapter and parity harness.
-- CI, packaging, and benchmark CLI.

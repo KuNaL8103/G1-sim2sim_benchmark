@@ -15,6 +15,7 @@ setup(
             "share/" + package_name + "/configs/contract",
             ["configs/contract/g1_23dof_contract.yaml"],
         ),
+        ("share/" + package_name + "/configs/dr", glob("configs/dr/*.yaml")),
         ("share/" + package_name + "/launch", glob("launch/*.launch.py")),
     ],
     install_requires=[
@@ -23,6 +24,7 @@ setup(
         "pydantic>=2",
         "PyYAML",
         "setuptools",
+        "torch>=2.0",
     ],
     zip_safe=True,
     maintainer="Kunal Dabbe",

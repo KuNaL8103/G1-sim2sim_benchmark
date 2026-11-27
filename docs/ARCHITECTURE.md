@@ -1,6 +1,6 @@
 # Architecture — G1 Sim2Sim Robustness Benchmark
 
-Status: living design, bootstrap revision 0.2 (2026-11-27).
+Status: living design, bootstrap revision 0.3 (2026-11-27).
 
 This document is the design source of truth for the benchmark. `CLAUDE.md`
 contains the day-to-day commands and conventions; this file defines the system
@@ -16,9 +16,9 @@ boundaries and contracts that those commands exercise.
    - **Fast Lockstep Python Mode** for deterministic, headless benchmarking.
    - **ROS 2 Jazzy Graph Mode** for topic-level integration and deployment
      validation.
-3. Quantify robustness against seven explicit disturbance axes, including
-   leave-one-out (LOO) domain-randomization policies and a per-axis robustness
-   radius found by bisection.
+3. Quantify robustness against seven explicit evaluation disturbance axes using
+   a five-factor DR training family (baseline, full DR, and five LOO variants),
+   including per-axis robustness radii found by bisection.
 4. Make sim-to-sim gaps measurable and reproducible: identical observation
    assembly, identical PD law, versioned metadata, hashed inputs, fixed seeds.
 5. Keep the description self-contained (no external meshes) so the benchmark can
@@ -59,7 +59,8 @@ boundaries and contracts that those commands exercise.
               └──────────────┬──────────────┘
                              │
               ┌──────────────▼──────────────┐
-              │ 7-axis DR + LOO policies     │
+              │ 5-factor DR / 7 configs      │
+              │ 7 evaluation axes            │
               │ bisection radius engine      │
               │ results / reports / hashes   │
               └─────────────────────────────┘
@@ -77,17 +78,20 @@ src/g1_description/                 ament_cmake description package
 
 src/g1_sim2sim/                     ament_python benchmark package
   configs/contract/g1_23dof_contract.yaml
+  configs/dr/*.yaml                 five-factor training variants (implemented)
   g1_sim2sim/contract/schema.py     Pydantic contract + math (implemented)
   g1_sim2sim/sim/mujoco_env.py      CPU MuJoCo wrapper (implemented)
   g1_sim2sim/ros_nodes/             ROS 2 sim node (implemented); policy/eval planned
+  g1_sim2sim/train/dr_config.py     DR schema + YAML loaders (implemented)
+  g1_sim2sim/train/mjlab_wrapper.py bridge + policy family generator (implemented)
   launch/sim_g1_stand.launch.py     standing simulation launch (implemented)
   g1_sim2sim/policy/                ONNX session + metadata loading (planned)
   g1_sim2sim/execution/             lockstep runner + scenarios (planned)
-  g1_sim2sim/robustness/            DR axes, LOO matrix, bisection (planned)
+  g1_sim2sim/robustness/            eval axes, bisection engine (planned)
   g1_sim2sim/adapters/isaaclab/     metadata/parity adapter (planned)
   g1_sim2sim/results/               metrics + report writers (planned)
 
-tests/                              contract gate first, then parity/e2e tests
+tests/                              contract, sim/ROS, and DR/trainer suites
 results/                            generated run outputs; cache is git-ignored
 ```
 
@@ -95,6 +99,7 @@ Rules:
 
 - `contract/` has no ROS imports and no wall-clock dependency.
 - `sim/` may import `mujoco` and `contract/`; it must not import `rclpy`.
+- `train/` may import `torch`, `mujoco`, and `contract/`; it must not import `rclpy`.
 - `policy/` may import `onnxruntime` and `contract/`; it must not import `rclpy`.
 - `execution/` composes `sim/` and `policy/` for Fast Lockstep Mode.
 - `ros_nodes/` adapts `execution/` primitives to DDS types/diagnostics.
@@ -420,48 +425,101 @@ A parity test must:
 4. Report divergence budgets separately for pure functions (exact), lockstep
    physics (bit-level), and ROS graph (timestamp/scheduling tolerance).
 
-## 10. Domain randomization: seven axes and LOO variants
+## 10. Domain randomization: five training factors, seven configs
 
-The same seven axes are used for training randomization, disturbance evaluation,
-and radius reporting. A normalized severity `λ` is defined per axis:
+### 10.1 Training-factor schema
 
-- `λ = 0`: nominal model/scenario.
-- `λ = 1`: reference stress defined in the table below.
-- `λ > 1`: beyond-reference stress used by the radius search.
-- Axis mappings must be continuous and deterministic for a given seed.
+Training DR is defined by the five canonical factors in
+`g1_sim2sim/configs/dr/*.yaml` and validated by `DRVariantConfig` /
+factor-specific `DRFactorSpec` subclasses in `g1_sim2sim/train/dr_config.py`:
 
-| ID | Axis | LOO policy name | Reference stress at `λ = 1` | Training sample |
-| ---: | --- | --- | --- | --- |
-| 1 | `mass_inertia` | `g1_loo_no_mass_inertia` | all body masses/inertias × 1.20; torso CoM offset ≤ 2 cm | scale 0.80–1.20, CoM offset |
-| 2 | `joint_friction` | `g1_loo_no_joint_friction` | damping × 2.0 and frictionloss +0.10 N·m on all hinges | per-joint damping/friction |
-| 3 | `actuator_gain` | `g1_loo_no_actuator_gain` | Kp/Kd × 0.70–1.30 with per-leg correlation | per-joint gain scale |
-| 4 | `actuator_latency` | `g1_loo_no_actuator_latency` | one extra 20 ms control-step delay | 0–20 ms, integer substeps |
-| 5 | `ground_friction` | `g1_loo_no_ground_friction` | foot-floor μ = 0.20 (nominal 1.00) | μ 0.20–1.00 |
-| 6 | `external_push` | `g1_loo_no_external_push` | 50 N horizontal pulse for 0.2 s every 2 s at the pelvis | force 0–50 N, random direction/timing |
-| 7 | `sensor_noise` | `g1_loo_no_sensor_noise` | gyro σ = 0.02 rad/s, accel σ = 0.2 m/s², slow bias | noise/bias per episode |
-
-### LOO policy matrix
-
-| Policy | Trained with axes 1–7 | Held out |
+| Factor | Fields and defaults | Applied by the bridge |
 | --- | --- | --- |
-| `g1_baseline_all_dr` | 1,2,3,4,5,6,7 | — |
-| `g1_loo_no_mass_inertia` | 2,3,4,5,6,7 | 1 |
-| `g1_loo_no_joint_friction` | 1,3,4,5,6,7 | 2 |
-| `g1_loo_no_actuator_gain` | 1,2,4,5,6,7 | 3 |
-| `g1_loo_no_actuator_latency` | 1,2,3,5,6,7 | 4 |
-| `g1_loo_no_ground_friction` | 1,2,3,4,6,7 | 5 |
-| `g1_loo_no_external_push` | 1,2,3,4,5,7 | 6 |
-| `g1_loo_no_sensor_noise` | 1,2,3,4,5,6 | 7 |
+| `friction` | `enabled`; `scale_range=(0.4, 1.6)` | scales floor + foot geom sliding friction |
+| `mass_com` | `enabled`; `torso_mass_delta_kg=(-2.0, 4.0)`; `com_offset_m=(-0.05, 0.05)` | changes torso payload mass and torso CoM x offset, then `mj_setConst` |
+| `actuator_pd` | `enabled`; `kp_scale_range=(0.80, 1.20)`; `kd_scale_range=(0.80, 1.20)`; `torque_scale_range=(0.85, 1.15)` | scales contract PD gains and torque limits |
+| `push` | `enabled`; `impulse_xy_mps=(0.0, 0.8)`; `interval_sec=2.0` | scheduled seeded xy pelvis velocity impulses |
+| `obs_noise` | `enabled`; `noise_level_scale=1.0`; `ang_vel_std=0.05`; `gravity_std=0.02`; `dof_pos_std=0.01`; `dof_vel_std=0.05` | seeded Gaussian noise on the corresponding 78-D observation slices |
 
-The seven LOO variants plus the all-axis baseline form an 8 × 7 evaluation
-matrix. The held-out axis is expected to show the largest degradation for its LOO
-variant; deviations are reported rather than hidden by an aggregate score.
+All ordered ranges enforce `low <= high`; friction, PD, torque, and noise-level
+scale bounds are strictly positive. The bridge restores nominal model arrays
+before applying a fresh sample on every reset, then calls `mj_setConst` so
+derived inertia/constant data stays consistent.
 
-The engine applies each axis through a `DisturbanceAxis` interface with
-`sample(rng, severity)`, `reset()`, and per-substep hooks. Axis configuration,
-ranges, and schedules are part of the run metadata. Training-time RL uses the
-same interface in the external training stack; serving-time benchmark code does
-not retrain or mutate the policy.
+### 10.2 Seven config variants
+
+| Config file | Active factors | Disabled factor |
+| --- | --- | --- |
+| `baseline_none.yaml` | 0 | all five |
+| `full_dr.yaml` | 5 | — |
+| `loo_no_friction.yaml` | 4 | `friction` |
+| `loo_no_mass_com.yaml` | 4 | `mass_com` |
+| `loo_no_actuator_pd.yaml` | 4 | `actuator_pd` |
+| `loo_no_push.yaml` | 4 | `push` |
+| `loo_no_obs_noise.yaml` | 4 | `obs_noise` |
+
+The five LOO variants plus the all-factor baseline and `full_dr` form the seven
+training configurations. Checkpoints are named
+`<variant>_seed<seed>.pt`, e.g. `full_dr_seed101.pt`. Evaluation compares all
+seven configurations; the held-out factor is expected to produce the largest
+degradation on its related evaluation axis.
+
+### 10.3 Synthetic `fast_calibrated` policy family
+
+`g1_sim2sim/train/mjlab_wrapper.py` provides:
+
+- `RunningMeanStdNormalizer`: float32 `mean`/`var` buffers, output
+  `clamp((obs - mean) / sqrt(var + 1e-5), -10, 10)`.
+- `G1ActorMLP`: `Linear(78,256) -> ELU -> Linear(256,128) -> ELU ->
+  Linear(128,64) -> ELU -> Linear(64,23)`.
+- `MjlabEnvironmentBridge`: the DR application layer around `G1MujocoSim`,
+  with an optional `mjlab` discovery / adapter hook. The CPU backend is always
+  available and is the default.
+- `train_or_generate_family`: deterministic checkpoint generation. In
+  `fast_calibrated` mode, the actor is not gradient-trained; its weights are
+  synthesized to implement an exact affine balance/velocity controller. ELU
+  units are biased into their linear region, all unused units are seeded
+  deterministically, and checkpoint metadata records `variant_name`, `seed`,
+  `dr_config`, and `contract_sha256`.
+
+The calibrated controller tracks `vx` with waist pitch, `vy` with ankle roll,
+and `wz` with a waist/hip yaw differential. Variant specialization changes the
+feedback gains:
+
+- `push`: stronger hip/ankle pitch and roll capture-point feedback from
+  projected gravity and angular velocity.
+- `mass_com`: extra torso/hip pitch gravity compensation.
+- `friction`: bounded horizontal feedforward amplitude.
+- `actuator_pd`: additional joint position/velocity feedback.
+- `obs_noise`: attenuated derivative feedback plus `prev_action` smoothing;
+  its LOO counterpart and `baseline_none` use aggressive unsmoothed derivatives.
+
+This mode is a deterministic calibration/regression path for the benchmark
+pipeline, not a substitute for a real mjlab/Isaac Lab training run. A real
+training job can produce the same ONNX/metadata contract later.
+
+### 10.4 Evaluation disturbance axes (seven, planned)
+
+The robustness engine keeps seven evaluation axes, separate from the five
+training factors. Two axes (`joint_friction`, `actuator_latency`) are held out of
+the training schema by design and are evaluated across all configs.
+
+| ID | Evaluation axis | Reference stress at `λ = 1` | Related training factor |
+| ---: | --- | --- | --- |
+| 1 | `mass_inertia` | all body masses/inertias × 1.20; torso CoM offset ≤ 2 cm | `mass_com` |
+| 2 | `joint_friction` | damping × 2.0 and frictionloss +0.10 N·m on all hinges | — (evaluation only) |
+| 3 | `actuator_gain` | Kp/Kd × 0.70–1.30 with per-leg correlation | `actuator_pd` |
+| 4 | `actuator_latency` | one extra 20 ms control-step delay | — (evaluation only) |
+| 5 | `ground_friction` | foot-floor μ = 0.20 (nominal 1.00) | `friction` |
+| 6 | `external_push` | 50 N horizontal pulse for 0.2 s every 2 s at the pelvis | `push` |
+| 7 | `sensor_noise` | gyro σ = 0.02 rad/s, accel σ = 0.2 m/s², slow bias | `obs_noise` |
+
+The normalized severity convention is unchanged: `λ = 0` nominal, `λ = 1`
+reference stress, `λ > 1` beyond-reference stress. Axis mappings must be
+continuous and deterministic for a given seed. Runtime training-factor sampling
+uses the Pydantic schema; evaluation-axis sampling will use the planned
+`DisturbanceAxis` interface with `sample(rng, severity)`, `reset()`, and
+per-substep hooks.
 
 ## 11. Robustness radius engine
 
@@ -625,10 +683,13 @@ divergence source if the platform cannot guarantee it).
 | Quaternion, projected-gravity, observation, PD helpers | implemented |
 | CPU MuJoCo wrapper (`G1MujocoSim`, `G1SimState`) | implemented, 1 kHz/50 Hz tested |
 | `mujoco_sim_node` + standing launch file | implemented, launch-smoke verified |
-| Contract + simulator test suite (14 tests) | implemented, passing |
+| Five-factor DR schema + 7 YAML variants | implemented, LOO matrix tested |
+| `MjlabEnvironmentBridge` DR mutations/restore | implemented, tested |
+| `fast_calibrated` MLP checkpoint family | implemented, 3-axis closed-loop tested |
+| Contract + sim/ROS + DR/trainer suite (22 tests) | implemented, passing |
 | Fast Lockstep runner CLI + ONNX runtime | planned |
 | ROS 2 policy/disturbance/evaluator nodes | planned |
-| 7-axis DR and LOO policies | planned (evaluation interface designed here) |
+| Seven evaluation disturbance axes + sampler | planned (mapped in section 10.4) |
 | Bisection radius engine | planned (algorithm specified here) |
 | Isaac Lab adapter / parity harness | planned |
 | Results/report CLI and CI | planned |

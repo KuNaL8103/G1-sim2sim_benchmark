@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>g1_sim2sim</name>
+  <version>0.1.0</version>
+  <description>Sim2sim robustness benchmark core for the 23-DoF Unitree G1.</description>
+  <maintainer email="kunaldabbe2003@gmail.com">Kunal Dabbe</maintainer>
+  <license>Apache-2.0</license>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+
+  <!-- pydantic>=2 is installed from PyPI or a venv; Ubuntu's python3-pydantic
+       package is v1 and is intentionally not declared here. -->
+
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

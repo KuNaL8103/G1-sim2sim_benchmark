@@ -1,0 +1,246 @@
+# CLAUDE.md — G1 Sim2Sim Robustness Benchmark
+
+This file is the working guide for contributors and coding agents. It is a living
+document: update it whenever commands, conventions, or implementation status
+change. Design changes belong in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+first, then in code and tests.
+
+## Project
+
+A sim-to-sim robustness benchmark for 23-DoF Unitree G1 humanoid locomotion
+policies. The project compares policies trained in Isaac Lab / mjlab against a
+standalone MuJoCo runtime, exposes a ROS 2 Jazzy graph for integration, and
+measures robustness along seven disturbance axes with a bisection radius engine.
+
+Target platform:
+
+- Ubuntu 24.04
+- ROS 2 Jazzy
+- Python 3.12
+- MuJoCo, ONNX Runtime, NumPy, Pydantic v2
+
+Remote: <https://github.com/KuNaL8103/G1-sim2sim_benchmark>
+
+## Repository layout
+
+```text
+.
+├── CLAUDE.md                      # working guide + current status (this file)
+├── docs/ARCHITECTURE.md           # system source of truth
+├── src/
+│   ├── g1_description/            # ament_cmake; MuJoCo MJCF only
+│   │   ├── CMakeLists.txt
+│   │   ├── package.xml
+│   │   └── mjcf/
+│   │       ├── g1_23dof.xml
+│   │       └── scene.xml
+│   └── g1_sim2sim/                # ament_python; benchmark core
+│       ├── configs/contract/g1_23dof_contract.yaml
+│       ├── g1_sim2sim/contract/schema.py
+│       ├── package.xml
+│       ├── setup.cfg
+│       └── setup.py
+├── tests/
+│   └── test_01_contract.py
+└── results/                       # generated benchmark outputs; cache ignored
+```
+
+## Build and test commands
+
+Always source the ROS 2 distribution before building:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+colcon build --symlink-install
+source install/setup.bash
+pytest tests/test_01_contract.py -v
+```
+
+One-liner from a clean shell:
+
+```bash
+source /opt/ros/jazzy/setup.bash && \
+colcon build --symlink-install && \
+source install/setup.bash && \
+pytest tests/test_01_contract.py -v
+```
+
+Useful variants:
+
+```bash
+# Rebuild a single package
+colcon build --symlink-install --packages-select g1_sim2sim
+
+# Run the whole test suite once more tests exist
+pytest -q
+
+# Confirm MuJoCo compiles the installed scene
+python3 -c "import mujoco; mujoco.MjModel.from_xml_path('install/g1_description/share/g1_description/mjcf/scene.xml')"
+```
+
+Python dependencies (`numpy`, `mujoco`, `pydantic>=2`, `PyYAML`, `pytest`) are not
+installed by `colcon`. On PEP 668 systems, prefer a virtual environment with
+`--system-site-packages` so ROS 2 Python packages remain visible:
+
+```bash
+python3 -m venv --system-site-packages .venv
+source .venv/bin/activate
+python -m pip install mujoco "pydantic>=2" PyYAML pytest
+```
+
+If `pip` insists on PEP 668, the current user-site fallback is
+`python3 -m pip install --user --break-system-packages mujoco "pydantic>=2"`; this
+writes to `~/.local` and does not modify `/usr`. Do not modify the system Python
+to work around packaging errors.
+
+## Coding conventions
+
+- Python 3.12, type hints on public functions, Pydantic v2 models, NumPy arrays.
+- The YAML contract is the single source of truth for joint order, gains,
+  default pose, observation scales, and timing. Do not duplicate those constants
+  in runtime code or tests.
+- Any change to canonical joint order, observation layout, gains, action scale,
+  or timing is a contract change: bump `schema_version`, update
+  `docs/ARCHITECTURE.md`, add a migration note, and update tests.
+- Policy inputs/outputs are `float32`; internal math may use `float64` and is
+  cast once at the observation boundary. Observations must be finite and have
+  shape `(78,)`.
+- Fail closed: reject non-finite state/action, wrong vector lengths, unknown
+  joints, and policy sidecars whose joint order or `obs_dim` does not match the
+  contract.
+- Core simulation, observation, PD, and robustness code must not depend on ROS
+  message types or wall-clock time. Adapters at the edge may.
+- Keep runs reproducible: explicit seeds, process-based parallelism, no
+  unseeded randomness in scoring, and no wall-clock values in benchmark metrics.
+- Do not edit generated `build/`, `install/`, or `log/` artifacts. Never commit
+  them.
+
+## Coordinate and quaternion conventions
+
+- MuJoCo world/body frame: `x` forward, `y` left, `z` up, right-handed, metres,
+  radians, seconds. This matches ROS 2 REP-103 body conventions.
+- The G1 base body is `pelvis`; the IMU site is `imu`, coincident with the pelvis
+  origin. The free joint places the pelvis at `z = 0.78 m` in the home keyframe.
+- Quaternions in MuJoCo, NumPy, the contract, and all Python APIs are
+  `[w, x, y, z]`. Normalize before use.
+- ROS 2 `sensor_msgs/msg/Imu` splits the scalar and vector fields. Map explicitly;
+  never rely on array-like field order:
+
+  ```python
+  quat_wxyz = np.array([
+      msg.orientation.w,
+      msg.orientation.x,
+      msg.orientation.y,
+      msg.orientation.z,
+  ])
+  gyro_body = np.array([msg.angular_velocity.x,
+                        msg.angular_velocity.y,
+                        msg.angular_velocity.z])
+  accel_body = np.array([msg.linear_acceleration.x,
+                         msg.linear_acceleration.y,
+                         msg.linear_acceleration.z])
+  ```
+
+  Publishing is the inverse mapping. Reject a zero-norm orientation.
+- Projected gravity is `R(q_body_to_world).T @ [0, 0, -1]`. With the right-handed
+  x-forward/y-left/z-up frame, a positive rotation about `+Y` is nose-down;
+  the contract test's `+90°` nose-up pitch is a rotation about `-Y` and yields
+  `[-1, 0, 0]`.
+- Canonical joint order is 23 entries: left leg (6), right leg (6), waist (3),
+  left arm (4), right arm (4). The order in
+  `configs/contract/g1_23dof_contract.yaml` is the only valid order for MJCF
+  actuators, observations, ROS `JointState`, ONNX tensors, and sidecars.
+- `cmd_vel` is `[linear.x, linear.y, angular.z]` from `geometry_msgs/Twist`.
+  Other Twist fields are ignored (or rejected by strict adapters).
+
+## Timing and determinism
+
+- Physics: `dt = 0.001 s` (1000 Hz), `decimation = 20`, policy/control:
+  `50 Hz`. The contract validator enforces `physics_dt * decimation == 1 / control_hz`.
+- Policy inference happens once per 20 physics steps. The raw 23-D action is
+  held for those 20 substeps. The PD torque is re-evaluated at every 1 kHz
+  physics step from the held action and current `q, dq`, then clipped.
+- Fast Lockstep Python Mode is the authoritative benchmark: no ROS middleware,
+  simulation time advances only by fixed steps, and runs are isolated in
+  separate processes when parallelized.
+- ROS 2 Jazzy Graph Mode is for integration and message-contract validation. It
+  is not bit-exact with lockstep and must never be used for published scoring.
+- ONNX Runtime must be configured for deterministic single-threaded CPU
+  execution:
+
+  ```python
+  import onnxruntime as ort
+
+  options = ort.SessionOptions()
+  options.intra_op_num_threads = 1
+  options.inter_op_num_threads = 1
+  options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+  options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+  options.use_deterministic_compute = True
+  options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+
+  session = ort.InferenceSession(
+      policy_path,
+      sess_options=options,
+      providers=["CPUExecutionProvider"],
+  )
+  ```
+
+  Also set `OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1`, and
+  `MKL_NUM_THREADS=1` in benchmark processes.
+
+## PD actuation
+
+For every joint in canonical order:
+
+```text
+q_target = q_default + action_scale * action          # action_scale = 0.25
+tau      = Kp * (q_target - q) - Kd * dq
+tau      = clip(tau, -tau_limit, +tau_limit)
+```
+
+`q_default`, `kp`, `kd`, and `tau_limit` come from the contract. MuJoCo motors
+are torque actuators with matching `ctrlrange`; the simulator writes the clipped
+torque to `data.ctrl` on every physics step. Do not implement a second PD law in
+the ROS bridge or ONNX runner.
+
+## Testing rules
+
+- `tests/test_01_contract.py` is the contract gate. It validates the 23-joint
+  78-D contract, MJCF compilation and naming, quaternion/gravity conventions,
+  deterministic observation assembly, sidecar round-trip + rejection, and PD
+  torque clipping.
+- Add tests with each feature. Keep tests deterministic and independent of wall
+  clock; prefer golden traces and fixed seeds.
+- If `pytest` cannot find `g1_sim2sim`, the workspace was not sourced; run
+  `source install/setup.bash` rather than adding ad-hoc `sys.path` entries.
+
+## Current status
+
+Last updated: 2026-11-27.
+
+Implemented:
+
+- Git repository on `main`, `origin` set to the GitHub remote, ROS 2 Jazzy
+  `colcon` workspace with `g1_description` (ament_cmake) and `g1_sim2sim`
+  (ament_python).
+- Self-contained 23-DoF G1 MJCF (`mjcf/g1_23dof.xml`, `mjcf/scene.xml`) with a
+  floating pelvis at 0.78 m, 35.0 kg total mass, canonical joint order, 23
+  torque actuators, pelvis IMU sensors (`framequat`, `gyro`, `accelerometer`,
+  `framelinvel`), and a `home` keyframe.
+- Versioned 78-D observation contract YAML, Pydantic v2 schema (`G1Contract`,
+  `JointContractSpec`, `ObservationLayoutSpec`, `PolicyMetadataSidecar`),
+  quaternion/projected-gravity/observation assembly utilities, and clipped PD
+  torque calculation.
+- `tests/test_01_contract.py`: 6/6 tests passing after
+  `colcon build --symlink-install`, `source install/setup.bash`, and
+  `pytest tests/test_01_contract.py`.
+
+Not yet implemented (planned; see `docs/ARCHITECTURE.md`):
+
+- Fast Lockstep Python simulator runner and ONNX policy runtime.
+- ROS 2 Jazzy nodes/launch files for the five benchmark topics.
+- Seven-axis DR engine, LOO policy variants, disturbance schedules.
+- Bisection robustness-radius engine and result/report generation.
+- Isaac Lab cross-engine adapter and parity harness.
+- CI, packaging, and benchmark CLI.

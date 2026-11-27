@@ -1,0 +1,21 @@
+# ROS 2 / colcon build artifacts
+build/
+install/
+log/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+.venv/
+venv/
+
+# Benchmark caches (results and reports remain tracked)
+results/cache/
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp

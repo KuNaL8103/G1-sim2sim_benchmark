@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<mujoco model="unitree_g1_23dof_scene">
+  <include file="g1_23dof.xml"/>
+
+  <statistic center="0 0 0.78" extent="1.1"/>
+
+  <asset>
+    <texture name="floor_grid" type="2d" builtin="checker" rgb1="0.18 0.19 0.21" rgb2="0.25 0.26 0.28" width="512" height="512"/>
+    <material name="floor_material" texture="floor_grid" texrepeat="8 8" reflectance="0.15"/>
+  </asset>
+
+  <worldbody>
+    <light
+      name="key_light"
+      pos="2 -2 4"
+      dir="-0.4 0.4 -1"
+      diffuse="0.9 0.9 0.9"
+      specular="0.2 0.2 0.2"
+      castshadow="true"/>
+    <geom
+      name="floor"
+      type="plane"
+      size="5 5 0.05"
+      pos="0 0 0"
+      material="floor_material"
+      contype="1"
+      conaffinity="1"
+      friction="1.0 0.005 0.0001"/>
+  </worldbody>
+</mujoco>

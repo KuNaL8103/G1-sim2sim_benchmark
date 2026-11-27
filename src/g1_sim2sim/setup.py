@@ -21,6 +21,8 @@ setup(
     install_requires=[
         "mujoco>=3.2",
         "numpy",
+        "onnx==1.17.0",
+        "onnxruntime>=1.18",
         "pydantic>=2",
         "PyYAML",
         "setuptools",
@@ -34,6 +36,7 @@ setup(
     entry_points={
         "console_scripts": [
             "mujoco_sim_node = g1_sim2sim.ros_nodes.mujoco_sim_node:main",
+            "g1_export_policies = g1_sim2sim.export.onnx_exporter:main",
         ],
     },
 )

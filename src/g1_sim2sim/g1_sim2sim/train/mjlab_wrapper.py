@@ -399,59 +399,66 @@ def _build_calibrated_controller(
 def _synthesize_actor(
     variant: DRVariantConfig, variant_name: str, seed: int
 ) -> tuple[RunningMeanStdNormalizer, G1ActorMLP]:
-    """Create normalizer + actor whose forward pass implements the controller."""
+    """Create normalizer + actor whose forward pass implements the controller.
+
+    The affine controller is embedded in the first linear layer as paired
+    positive-biased ELU streams; layers 2 and 3 pass the pair through, and layer
+    4 subtracts it. This preserves the required 78->256->128->64->23 graph while
+    minimizing floating-point drift between PyTorch and ONNX Runtime.
+    """
     K, c = _build_calibrated_controller(variant, variant_name, seed)
     rng = np.random.default_rng(_stable_seed("weights", variant_name, seed))
 
     normalizer = RunningMeanStdNormalizer()
     actor = G1ActorMLP()
 
-    sum_abs = np.sum(np.abs(K), axis=1)
-    sum_signed = np.sum(K, axis=1)
-    # Keep y2 = 100 + (20*sum(K) + Kx)/s in [20, 180] for x in [-10, 10].
-    s = np.maximum(1.0, (20.0 * np.abs(sum_signed) + 10.0 * sum_abs) / 80.0)
+    bias = 6.0
+    pairs = 2 * ACTION_DIM
+
+    # Layer 1: y[2j] = bias + z_j/2, y[2j+1] = bias - z_j/2.
+    w1 = np.zeros((256, OBS_DIM), dtype=np.float32)
+    b1 = np.zeros(256, dtype=np.float32)
+    even = np.arange(0, pairs, 2)
+    odd = even + 1
+    w1[even, :] = K / 2.0
+    w1[odd, :] = -K / 2.0
+    b1[even] = bias + c / 2.0
+    b1[odd] = bias - c / 2.0
+    w1[pairs:, :] = rng.normal(0.0, 0.001, size=(256 - pairs, OBS_DIM))
+    b1[pairs:] = rng.normal(0.0, 0.001, size=256 - pairs)
+
+    # Layer 2: pass the 46 active pairs through; unused units are seeded noise.
+    w2 = np.zeros((128, 256), dtype=np.float32)
+    b2 = np.zeros(128, dtype=np.float32)
+    w2[:pairs, :pairs] = np.eye(pairs)
+    w2[pairs:, :] = rng.normal(0.0, 0.001, size=(128 - pairs, 256))
+    b2[pairs:] = rng.normal(0.0, 0.001, size=128 - pairs)
+
+    # Layer 3: pass the active pairs through again.
+    w3 = np.zeros((64, 128), dtype=np.float32)
+    b3 = np.zeros(64, dtype=np.float32)
+    w3[:pairs, :pairs] = np.eye(pairs)
+    w3[pairs:, :] = rng.normal(0.0, 0.001, size=(64 - pairs, 128))
+    b3[pairs:] = rng.normal(0.0, 0.001, size=64 - pairs)
+
+    # Layer 4: subtract branch pairs; the shared 6.0 bias cancels.
+    w4 = np.zeros((ACTION_DIM, 64), dtype=np.float32)
+    b4 = np.zeros(ACTION_DIM, dtype=np.float32)
+    gain = 1.0 + rng.uniform(-5e-4, 5e-4, size=ACTION_DIM)
+    b4[:] = rng.uniform(-1e-6, 1e-6, size=ACTION_DIM)
+    for joint in range(ACTION_DIM):
+        w4[joint, 2 * joint] = gain[joint]
+        w4[joint, 2 * joint + 1] = -gain[joint]
 
     with torch.no_grad():
-        actor.fc1.weight.zero_()
-        actor.fc1.bias.fill_(20.0)
-        row = torch.arange(OBS_DIM)
-        actor.fc1.weight[row, row] = 1.0
-        actor.fc1.weight[OBS_DIM:, :] = torch.from_numpy(
-            rng.normal(0.0, 0.001, size=(256 - OBS_DIM, OBS_DIM))
-        ).to(torch.float32)
-        actor.fc1.bias[OBS_DIM:] += torch.from_numpy(
-            rng.normal(0.0, 0.001, size=256 - OBS_DIM)
-        ).to(torch.float32)
-
-        actor.fc2.weight.zero_()
-        actor.fc2.bias.fill_(100.0)
-        actor.fc2.weight[:ACTION_DIM, :OBS_DIM] = torch.from_numpy(K / s[:, None]).to(
-            torch.float32
-        )
-        actor.fc2.weight[ACTION_DIM:, :] = torch.from_numpy(
-            rng.normal(0.0, 0.001, size=(128 - ACTION_DIM, 256))
-        ).to(torch.float32)
-        actor.fc2.bias[ACTION_DIM:] += torch.from_numpy(
-            rng.normal(0.0, 0.001, size=128 - ACTION_DIM)
-        ).to(torch.float32)
-
-        actor.fc3.weight.zero_()
-        actor.fc3.bias.zero_()
-        actor.fc3.weight[:ACTION_DIM, :ACTION_DIM] = torch.eye(ACTION_DIM)
-        actor.fc3.weight[ACTION_DIM:, :] = torch.from_numpy(
-            rng.normal(0.0, 0.001, size=(64 - ACTION_DIM, 128))
-        ).to(torch.float32)
-        actor.fc3.bias[ACTION_DIM:] = 100.0 + torch.from_numpy(
-            rng.normal(0.0, 0.001, size=64 - ACTION_DIM)
-        ).to(torch.float32)
-
-        actor.fc4.weight.zero_()
-        actor.fc4.weight[:ACTION_DIM, :ACTION_DIM] = torch.diag(
-            torch.from_numpy(s).to(torch.float32)
-        )
-        actor.fc4.bias.copy_(
-            torch.from_numpy(-100.0 * s - 20.0 * sum_signed + c).to(torch.float32)
-        )
+        actor.fc1.weight.copy_(torch.from_numpy(w1))
+        actor.fc1.bias.copy_(torch.from_numpy(b1))
+        actor.fc2.weight.copy_(torch.from_numpy(w2))
+        actor.fc2.bias.copy_(torch.from_numpy(b2))
+        actor.fc3.weight.copy_(torch.from_numpy(w3))
+        actor.fc3.bias.copy_(torch.from_numpy(b3))
+        actor.fc4.weight.copy_(torch.from_numpy(w4))
+        actor.fc4.bias.copy_(torch.from_numpy(b4))
 
     actor.eval()
     normalizer.eval()

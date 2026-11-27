@@ -1,6 +1,6 @@
 # Architecture — G1 Sim2Sim Robustness Benchmark
 
-Status: living design, bootstrap revision 0.3 (2026-11-27).
+Status: living design, bootstrap revision 0.4 (2026-11-27).
 
 This document is the design source of truth for the benchmark. `CLAUDE.md`
 contains the day-to-day commands and conventions; this file defines the system
@@ -84,6 +84,8 @@ src/g1_sim2sim/                     ament_python benchmark package
   g1_sim2sim/ros_nodes/             ROS 2 sim node (implemented); policy/eval planned
   g1_sim2sim/train/dr_config.py     DR schema + YAML loaders (implemented)
   g1_sim2sim/train/mjlab_wrapper.py bridge + policy family generator (implemented)
+  g1_sim2sim/export/onnx_exporter.py checkpoint -> ONNX + sidecar (implemented)
+  g1_sim2sim/inference/onnx_runner.py deterministic ORT runner (implemented)
   launch/sim_g1_stand.launch.py     standing simulation launch (implemented)
   g1_sim2sim/policy/                ONNX session + metadata loading (planned)
   g1_sim2sim/execution/             lockstep runner + scenarios (planned)
@@ -91,7 +93,8 @@ src/g1_sim2sim/                     ament_python benchmark package
   g1_sim2sim/adapters/isaaclab/     metadata/parity adapter (planned)
   g1_sim2sim/results/               metrics + report writers (planned)
 
-tests/                              contract, sim/ROS, and DR/trainer suites
+tests/                              contract, sim/ROS, DR/trainer, ONNX suites
+artifacts/policies/                 21 exported ONNX + metadata sidecars
 results/                            generated run outputs; cache is git-ignored
 ```
 
@@ -100,6 +103,9 @@ Rules:
 - `contract/` has no ROS imports and no wall-clock dependency.
 - `sim/` may import `mujoco` and `contract/`; it must not import `rclpy`.
 - `train/` may import `torch`, `mujoco`, and `contract/`; it must not import `rclpy`.
+- `export/` may import `torch`, `onnx`, and the training/contract modules.
+- `inference/` may import `onnxruntime`, NumPy, and `contract/`; it must not
+  import `torch` or `rclpy`.
 - `policy/` may import `onnxruntime` and `contract/`; it must not import `rclpy`.
 - `execution/` composes `sim/` and `policy/` for Fast Lockstep Mode.
 - `ros_nodes/` adapts `execution/` primitives to DDS types/diagnostics.
@@ -414,7 +420,66 @@ imu.linear_acceleration = accelerometer body specific force
 The base pose is available as TF `world -> pelvis` (planned) for visualization;
 the 78-D observation deliberately does not use base position or linear velocity.
 
-### 9.4 Mode parity
+### 9.4 ONNX export and deterministic inference
+
+The deployment artifact path is:
+
+```text
+.pt checkpoint
+   │  load normalizer + actor, wrap in FoldedPolicyModule
+   ▼
+ONNX opset 17 graph (obs [batch,78] -> action [batch,23])
+   │  onnx.checker.check_model
+   │  SHA-256 of .onnx
+   ▼
+<name>.onnx + <name>.onnx.meta.json
+   │  OnnxPolicyRunner validates contract + SHA
+   ▼
+single-thread CPU ONNX Runtime inference
+```
+
+Exporter (`g1_sim2sim/export/onnx_exporter.py`):
+
+- `FoldedPolicyModule` composes `RunningMeanStdNormalizer` and `G1ActorMLP`
+  into one inference graph. Normalization
+  `clamp((obs - mean) / sqrt(var + 1e-5), -10, 10)` is inside the ONNX graph.
+- `torch.onnx.export` uses opset 17, `dynamo=False`, dynamic batch axes, input
+  `obs: (batch, 78)` float32, and output `action: (batch, 23)` float32.
+- The checker must pass before the sidecar is written.
+- `export_policy_family` generates missing `.pt` checkpoints and exports the
+  requested variant/seed matrix. The CLI
+  `ros2 run g1_sim2sim g1_export_policies` currently produces all 7 variants ×
+  3 seeds in `artifacts/policies/` (21 ONNX + 21 sidecars).
+
+`PolicyMetadataSidecar` is the security and compatibility boundary. It now
+contains:
+
+- identity: `policy_id`, `variant_name`, `seed`, `engine_origin`, `onnx_sha256`;
+- contract fields: `obs_dim`, `action_dim`, `joint_names`, `q_default`, `kp`,
+  `kd`, `tau_limit`, `action_scale`, `physics_dt`, `decimation`;
+- `obs_layout`: each term's offset, dimension, and scale;
+- provenance: `source`, `notes`, schema version.
+
+`OnnxPolicyRunner`:
+
+- Requires `<onnx_path>.meta.json`, parses/validates it, and checks all contract
+  vectors and the observation layout through `validate_against`.
+- Recomputes the SHA-256 of the ONNX binary and compares it to
+  `sidecar.onnx_sha256` with `hmac.compare_digest`; stale or tampered artifacts
+  raise `ValueError`.
+- Creates `InferenceSession` with one intra-op and one inter-op thread,
+  `ORT_SEQUENTIAL`, `ORT_ENABLE_ALL`, and `CPUExecutionProvider`.
+- `predict` accepts `(78,)` or `(B, 78)` float32 observations and returns
+  `(23,)` or `(B, 23)` float32 actions. Non-finite inputs are rejected.
+- ONNX Runtime and PyTorch parity is verified below `1e-6` across single and
+  batched inputs; repeated runners produce bitwise-identical outputs.
+- The 100-call CPU inference budget test is below 50 ms total.
+
+The ONNX graph is derived from the deterministic `fast_calibrated` checkpoint,
+so this pipeline is reproducible today. A real mjlab/Isaac Lab ONNX export can
+reuse the same sidecar and runner contract later.
+
+### 9.5 Mode parity
 
 A parity test must:
 
@@ -686,8 +751,11 @@ divergence source if the platform cannot guarantee it).
 | Five-factor DR schema + 7 YAML variants | implemented, LOO matrix tested |
 | `MjlabEnvironmentBridge` DR mutations/restore | implemented, tested |
 | `fast_calibrated` MLP checkpoint family | implemented, 3-axis closed-loop tested |
-| Contract + sim/ROS + DR/trainer suite (22 tests) | implemented, passing |
-| Fast Lockstep runner CLI + ONNX runtime | planned |
+| Folded-normalizer ONNX exporter + metadata sidecars | implemented, checker + SHA verified |
+| Deterministic single-thread `OnnxPolicyRunner` | implemented, parity < 1e-6 |
+| 21-policy ONNX artifact family (`artifacts/policies`) | implemented, 7 variants × 3 seeds |
+| Contract + sim/ROS + DR/trainer + ONNX suite (30 tests) | implemented, passing |
+| Fast Lockstep runner CLI wired to ONNX | planned |
 | ROS 2 policy/disturbance/evaluator nodes | planned |
 | Seven evaluation disturbance axes + sampler | planned (mapped in section 10.4) |
 | Bisection radius engine | planned (algorithm specified here) |

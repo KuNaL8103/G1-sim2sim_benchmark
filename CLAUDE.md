@@ -9,16 +9,16 @@ first, then in code and tests.
 
 A sim-to-sim robustness benchmark for 23-DoF Unitree G1 humanoid locomotion
 policies. The project compares policies trained in Isaac Lab / mjlab against a
-standalone MuJoCo runtime, exposes a ROS 2 Jazzy graph for integration, and
-measures robustness along seven evaluation disturbance axes using five-factor
-LOO domain-randomization policies.
+standalone MuJoCo runtime, exposes a ROS 2 Jazzy graph for integration, exports
+policies to ONNX with validated metadata, and measures robustness along seven
+evaluation disturbance axes using five-factor LOO domain-randomization policies.
 
 Target platform:
 
 - Ubuntu 24.04
 - ROS 2 Jazzy
 - Python 3.12
-- MuJoCo, ONNX Runtime, NumPy, Pydantic v2
+- MuJoCo, ONNX Runtime, NumPy, Pydantic v2, PyTorch
 
 Remote: <https://github.com/KuNaL8103/G1-sim2sim_benchmark>
 
@@ -43,6 +43,8 @@ Remote: <https://github.com/KuNaL8103/G1-sim2sim_benchmark>
 │       ├── g1_sim2sim/ros_nodes/mujoco_sim_node.py
 │       ├── g1_sim2sim/train/dr_config.py
 │       ├── g1_sim2sim/train/mjlab_wrapper.py
+│       ├── g1_sim2sim/export/onnx_exporter.py
+│       ├── g1_sim2sim/inference/onnx_runner.py
 │       ├── launch/sim_g1_stand.launch.py
 │       ├── package.xml
 │       ├── setup.cfg
@@ -50,7 +52,9 @@ Remote: <https://github.com/KuNaL8103/G1-sim2sim_benchmark>
 ├── tests/
 │   ├── test_01_contract.py
 │   ├── test_02_mujoco_sim.py
-│   └── test_03_dr_and_trainer.py
+│   ├── test_03_dr_and_trainer.py
+│   └── test_04_onnx_export_runner.py
+├── artifacts/policies/            # exported .onnx + .onnx.meta.json family
 └── results/                       # generated benchmark outputs; cache ignored
 ```
 
@@ -62,7 +66,7 @@ Always source the ROS 2 distribution before building:
 source /opt/ros/jazzy/setup.bash
 colcon build --symlink-install
 source install/setup.bash
-pytest tests/test_01_contract.py tests/test_02_mujoco_sim.py tests/test_03_dr_and_trainer.py -v
+pytest tests/test_01_contract.py tests/test_02_mujoco_sim.py tests/test_03_dr_and_trainer.py tests/test_04_onnx_export_runner.py -v
 ```
 
 One-liner from a clean shell:
@@ -71,7 +75,7 @@ One-liner from a clean shell:
 source /opt/ros/jazzy/setup.bash && \
 colcon build --symlink-install && \
 source install/setup.bash && \
-pytest tests/test_01_contract.py tests/test_02_mujoco_sim.py tests/test_03_dr_and_trainer.py -v
+pytest tests/test_01_contract.py tests/test_02_mujoco_sim.py tests/test_03_dr_and_trainer.py tests/test_04_onnx_export_runner.py -v
 ```
 
 Useful variants:
@@ -83,6 +87,9 @@ colcon build --symlink-install --packages-select g1_sim2sim
 # Run the whole test suite
 pytest -q
 
+# Export all 7 variants x 3 seeds to artifacts/policies
+ros2 run g1_sim2sim g1_export_policies
+
 # Launch the standing simulation and inspect it
 ros2 launch g1_sim2sim sim_g1_stand.launch.py
 ros2 topic echo /g1/joint_states --once
@@ -92,21 +99,25 @@ ros2 service call /g1/reset_sim std_srvs/srv/Trigger {}
 python3 -c "import mujoco; mujoco.MjModel.from_xml_path('install/g1_description/share/g1_description/mjcf/scene.xml')"
 ```
 
-Python dependencies (`numpy`, `mujoco`, `pydantic>=2`, `PyYAML`, `pytest`, `torch`)
-are not installed by `colcon`. On PEP 668 systems, prefer a virtual environment
-with `--system-site-packages` so ROS 2 Python packages remain visible:
+Python dependencies (`numpy`, `mujoco`, `pydantic>=2`, `PyYAML`, `pytest`, `torch`,
+`onnx`, `onnxruntime`) are not installed by `colcon`. On PEP 668 systems, prefer a
+virtual environment with `--system-site-packages` so ROS 2 Python packages remain
+visible:
 
 ```bash
 python3 -m venv --system-site-packages .venv
 source .venv/bin/activate
-python -m pip install mujoco "pydantic>=2" PyYAML pytest torch
+python -m pip install mujoco "pydantic>=2" PyYAML pytest torch "onnx==1.17.0" onnxruntime
 ```
 
 If `pip` insists on PEP 668, the current user-site fallback is
-`python3 -m pip install --user --break-system-packages mujoco "pydantic>=2" torch`;
-this writes to `~/.local` and does not modify `/usr`. Do not modify the system
-Python to work around packaging errors. This machine already has CPU-capable
-PyTorch 2.6.
+`python3 -m pip install --user --break-system-packages ...`; this writes to
+`~/.local` and does not modify `/usr`. Do not modify the system Python to work
+around packaging errors.
+
+This machine has PyTorch 2.6 and ONNX Runtime 1.31. `onnx` is pinned to 1.17.0
+because newer releases pull NumPy 2.x, which conflicts with the installed
+SciPy 1.12 / NumPy 1.26 environment.
 
 ## Coding conventions
 
@@ -232,6 +243,10 @@ the ROS bridge or ONNX runner.
   matrix, bridge mutation/restore behavior, MLP forward pass, checkpoint
   generation/determinism, three-axis closed-loop command response, and schema
   validation.
+- `tests/test_04_onnx_export_runner.py` covers ONNX export/checker, folded
+  nontrivial normalization, PyTorch↔ONNX parity, bitwise runtime determinism,
+  SHA/sidecar tamper rejection, contract-mismatch rejection, inference latency,
+  and the 21-artifact family plus an ONNX closed-loop rollout.
 - Add tests with each feature. Keep tests deterministic and independent of wall
   clock; prefer golden traces and fixed seeds.
 - If `pytest` cannot find `g1_sim2sim`, the workspace was not sourced; run
@@ -278,15 +293,26 @@ Implemented:
   normalizer state dicts, variant/seed metadata, DR config, and contract hash.
   `full_dr_seed101.pt` tracks forward, lateral, and yaw commands in closed loop
   without falling.
+- `PolicyMetadataSidecar` expanded with ONNX fields: `policy_id`,
+  `variant_name`, `seed`, `onnx_sha256`, `engine_origin`, `action_dim`,
+  canonical `q_default`/`kp`/`kd`/`tau_limit`, `physics_dt`, `decimation`, and
+  an exact `obs_layout` (offsets, dims, scales).
+- `export/onnx_exporter.py`: `FoldedPolicyModule`, opset-17 TorchScript export
+  with dynamic batch, ONNX checker, SHA-256 sidecars, and
+  `export_policy_family`. The console script
+  `ros2 run g1_sim2sim g1_export_policies` generated all 7 variants × 3 seeds
+  under `artifacts/policies/` (21 `.onnx` + 21 `.onnx.meta.json`).
+- `inference/onnx_runner.py`: deterministic single-thread CPU `OnnxPolicyRunner`
+  with sidecar/contract validation, SHA-256 tamper detection, 1-D/batched
+  prediction, and ONNX/PyTorch parity better than `1e-6`.
 - Tests: `test_01_contract.py` + `test_02_mujoco_sim.py` +
-  `test_03_dr_and_trainer.py` = 22/22 passing after
-  `colcon build --symlink-install`, `source install/setup.bash`, and
-  `pytest tests/test_01_contract.py tests/test_02_mujoco_sim.py tests/test_03_dr_and_trainer.py`.
-  The zero-action hold also passed a 60 s manual stability check.
+  `test_03_dr_and_trainer.py` + `test_04_onnx_export_runner.py` = 30/30 passing
+  after `colcon build --symlink-install`, `source install/setup.bash`, and
+  `pytest`. The zero-action hold also passed a 60 s manual stability check.
 
 Not yet implemented (planned; see `docs/ARCHITECTURE.md`):
 
-- Fast Lockstep runner CLI and ONNX policy runtime.
+- Fast Lockstep runner CLI wired to the ONNX policy family.
 - ROS 2 policy, disturbance, and evaluator nodes; benchmark launch graph.
 - Seven-axis evaluation disturbance sampler and bisection radius engine.
 - Results/report generation, CI, packaging, and benchmark CLI.

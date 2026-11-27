@@ -141,6 +141,31 @@ class G1Contract(BaseModel):
             raise KeyError(f"unknown joint {name!r}") from exc
 
 
+def _observation_layout_payload(contract: G1Contract) -> dict[str, dict[str, Any]]:
+    """Serialize the exact observation term offsets, dimensions, and scales."""
+    layout = contract.observation
+    slices = contract.observation_slices
+
+    def term(name: str, scale: float | list[float]) -> dict[str, Any]:
+        section = slices[name]
+        return {
+            "offset": int(section.start),
+            "dim": int(section.stop - section.start),
+            "scale": scale,
+        }
+
+    return {
+        "base_ang_vel": term("base_ang_vel", float(layout.base_ang_vel_scale)),
+        "projected_gravity": term(
+            "projected_gravity", float(layout.projected_gravity_scale)
+        ),
+        "cmd_vel": term("cmd_vel", [float(value) for value in layout.cmd_vel_scale]),
+        "dof_pos": term("dof_pos", float(layout.dof_pos_scale)),
+        "dof_vel": term("dof_vel", float(layout.dof_vel_scale)),
+        "prev_action": term("prev_action", float(layout.prev_action_scale)),
+    }
+
+
 class PolicyMetadataSidecar(BaseModel):
     """Portable policy metadata shipped next to an ONNX policy.
 
@@ -152,13 +177,36 @@ class PolicyMetadataSidecar(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     schema_version: str = "1.0"
+    policy_id: str = ""
     policy_name: str = Field(min_length=1)
+    variant_name: str = "custom"
+    seed: int | None = None
+    onnx_sha256: str = ""
+    engine_origin: str = "mjlab_mujoco"
     obs_dim: PositiveInt
+    action_dim: PositiveInt = EXPECTED_NUM_JOINTS
     joint_names: tuple[str, ...]
+    q_default: tuple[float, ...] = ()
+    kp: tuple[float, ...] = ()
+    kd: tuple[float, ...] = ()
+    tau_limit: tuple[float, ...] = ()
     action_scale: PositiveFloat
     control_hz: PositiveFloat
+    physics_dt: PositiveFloat = 0.001
+    decimation: PositiveInt = 20
+    obs_layout: dict[str, dict[str, Any]] = Field(default_factory=dict)
     source: str = "other"
     notes: str = ""
+
+    @field_validator("onnx_sha256")
+    @classmethod
+    def _validate_onnx_sha256(cls, value: str) -> str:
+        if value and (
+            len(value) != 64
+            or any(character not in "0123456789abcdefABCDEF" for character in value)
+        ):
+            raise ValueError("onnx_sha256 must be a 64-character hexadecimal digest")
+        return value.lower()
 
     def validate_against(self, contract: G1Contract) -> Self:
         """Raise ``ValueError`` if this sidecar is incompatible with ``contract``."""
@@ -166,6 +214,11 @@ class PolicyMetadataSidecar(BaseModel):
             raise ValueError(
                 f"policy obs_dim {self.obs_dim} does not match contract obs_dim "
                 f"{contract.obs_dim}"
+            )
+        if self.action_dim != contract.num_joints:
+            raise ValueError(
+                f"policy action_dim {self.action_dim} does not match contract "
+                f"num_joints {contract.num_joints}"
             )
         if tuple(self.joint_names) != contract.joint_names:
             raise ValueError(
@@ -181,6 +234,45 @@ class PolicyMetadataSidecar(BaseModel):
                 f"policy control_hz {self.control_hz} does not match contract "
                 f"control_hz {contract.control_hz}"
             )
+        if not math.isclose(
+            self.physics_dt, contract.physics_dt, rel_tol=1e-12, abs_tol=0.0
+        ):
+            raise ValueError(
+                f"policy physics_dt {self.physics_dt} does not match contract "
+                f"physics_dt {contract.physics_dt}"
+            )
+        if self.decimation != contract.decimation:
+            raise ValueError(
+                f"policy decimation {self.decimation} does not match contract "
+                f"decimation {contract.decimation}"
+            )
+
+        expected_vectors = {
+            "q_default": contract.q_default,
+            "kp": np.asarray([joint.kp for joint in contract.joints]),
+            "kd": np.asarray([joint.kd for joint in contract.joints]),
+            "tau_limit": np.asarray([joint.tau_limit for joint in contract.joints]),
+        }
+        for name, expected in expected_vectors.items():
+            values = getattr(self, name)
+            if len(values) != contract.num_joints:
+                raise ValueError(
+                    f"policy {name} has {len(values)} entries, expected "
+                    f"{contract.num_joints}"
+                )
+            if not np.allclose(
+                np.asarray(values, dtype=np.float64),
+                np.asarray(expected, dtype=np.float64),
+                rtol=0.0,
+                atol=1e-12,
+            ):
+                raise ValueError(f"policy {name} does not match the contract")
+
+        expected_layout = _observation_layout_payload(contract)
+        if self.obs_layout != expected_layout:
+            raise ValueError(
+                "policy obs_layout does not match the contract observation layout"
+            )
         return self
 
     @classmethod
@@ -189,15 +281,33 @@ class PolicyMetadataSidecar(BaseModel):
         contract: G1Contract,
         *,
         policy_name: str,
+        policy_id: str | None = None,
+        variant_name: str = "custom",
+        seed: int | None = None,
+        onnx_sha256: str = "",
+        engine_origin: str = "mjlab_mujoco",
         source: str = "other",
         notes: str = "",
     ) -> Self:
         return cls(
+            policy_id=policy_id if policy_id is not None else policy_name,
             policy_name=policy_name,
+            variant_name=variant_name,
+            seed=seed,
+            onnx_sha256=onnx_sha256,
+            engine_origin=engine_origin,
             obs_dim=contract.obs_dim,
+            action_dim=contract.num_joints,
             joint_names=contract.joint_names,
+            q_default=tuple(float(value) for value in contract.q_default),
+            kp=tuple(float(joint.kp) for joint in contract.joints),
+            kd=tuple(float(joint.kd) for joint in contract.joints),
+            tau_limit=tuple(float(joint.tau_limit) for joint in contract.joints),
             action_scale=contract.action_scale,
             control_hz=contract.control_hz,
+            physics_dt=contract.physics_dt,
+            decimation=contract.decimation,
+            obs_layout=_observation_layout_payload(contract),
             source=source,
             notes=notes,
         )

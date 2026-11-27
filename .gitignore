@@ -19,3 +19,5 @@ results/cache/
 .idea/
 .vscode/
 *.swp
+
+CLAUDE.md

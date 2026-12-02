@@ -284,6 +284,28 @@ class DisturbanceInjector:
     # ------------------------------------------------------------------
     # Apply / clear / reset
     # ------------------------------------------------------------------
+    def preview(
+        self, axis_name: str, severity: float
+    ) -> dict[str, Any]:
+        """Compute effective parameters without mutating the simulator.
+
+        Useful for search-level severity quantization/deduplication and
+        telemetry previews.
+        """
+        spec = self.config.axis(axis_name)
+        requested = spec.validate_severity(severity)
+        effective = spec.quantize_severity(requested)
+        plan = self._build_plan(axis_name, requested, effective, 0)
+        return _json_safe(
+            {
+                "axis": axis_name,
+                "requested_severity": float(requested),
+                "effective_severity": float(effective),
+                "effective_parameters": plan["parameters"],
+                "noop": bool(plan["noop"]),
+            }
+        )
+
     def apply(
         self,
         axis_name: str,

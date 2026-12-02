@@ -20,6 +20,10 @@ setup(
             "share/" + package_name + "/configs/disturbances",
             glob("configs/disturbances/*.yaml"),
         ),
+        (
+            "share/" + package_name + "/configs/benchmark",
+            glob("configs/benchmark/*.yaml"),
+        ),
         ("share/" + package_name + "/launch", glob("launch/*.launch.py")),
     ],
     install_requires=[
@@ -29,6 +33,7 @@ setup(
         "onnxruntime>=1.18",
         "pydantic>=2",
         "PyYAML",
+        "scipy>=1.12",
         "setuptools",
         "torch>=2.0",
     ],
@@ -45,6 +50,7 @@ setup(
             "g1_export_policies = g1_sim2sim.export.onnx_exporter:main",
             "g1_verify_parity = g1_sim2sim.parity.golden_trace:main",
             "g1_disturbance_smoke = g1_sim2sim.disturbances.smoke_eval:main",
+            "g1_benchmark = g1_sim2sim.benchmark.cli:main",
         ],
     },
 )

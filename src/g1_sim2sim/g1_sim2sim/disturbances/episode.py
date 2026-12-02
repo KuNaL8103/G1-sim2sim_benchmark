@@ -169,6 +169,10 @@ class EpisodeResult:
     effective_timestep: float | None
     effective_decimation: int | None
     trajectory_sha256: str | None
+    disturbance_seed: int | None = None
+    mean_vx: float | None = None
+    mean_vy: float | None = None
+    mean_wz: float | None = None
     trace: dict[str, np.ndarray] | None = field(default=None, repr=False)
 
     def to_dict(self) -> dict[str, Any]:
@@ -193,6 +197,7 @@ def run_disturbed_episode(
     *,
     initial_qpos_override: NDArray[np.float64] | None = None,
     initial_qvel_override: NDArray[np.float64] | None = None,
+    disturbance_seed: int | None = None,
     capture_trace: bool = False,
 ) -> EpisodeResult:
     """Run one deterministic disturbed episode and return its metrics.
@@ -222,6 +227,11 @@ def run_disturbed_episode(
         raise ValueError("duration_sec must be finite and positive")
 
     resolved_seed = _validate_seed(seed)
+    resolved_disturbance_seed = (
+        resolved_seed
+        if disturbance_seed is None
+        else _validate_seed(disturbance_seed)
+    )
     injector = sim.disturbance_injector
     created_injector = False
     if injector is None:
@@ -282,8 +292,8 @@ def run_disturbed_episode(
             qpos_override=initial_qpos_override,
             qvel_override=initial_qvel_override,
         )
-        injector.reset(seed=resolved_seed)
-        injector.apply(axis_name, severity, resolved_seed)
+        injector.reset(seed=resolved_disturbance_seed)
+        injector.apply(axis_name, severity, resolved_disturbance_seed)
 
         is_fallen = bool(initial_state.is_fallen)
         survival_time = float(initial_state.sim_time)
@@ -458,5 +468,9 @@ def run_disturbed_episode(
             )
         ),
         trajectory_sha256=trajectory_sha256,
+        disturbance_seed=resolved_disturbance_seed,
+        mean_vx=(float(np.mean(vx_values)) if vx_values else None),
+        mean_vy=(float(np.mean(vy_values)) if vy_values else None),
+        mean_wz=(float(np.mean(wz_values)) if wz_values else None),
         trace=trace,
     )

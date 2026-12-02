@@ -1,6 +1,6 @@
 # Architecture — G1 Sim2Sim Robustness Benchmark
 
-Status: living design, bootstrap revision 0.7 (2026-12-02).
+Status: living design, bootstrap revision 0.8 (2026-12-02).
 
 This document is the design source of truth for the benchmark. `CLAUDE.md`
 contains the day-to-day commands and conventions; this file defines the system
@@ -95,15 +95,24 @@ src/g1_sim2sim/                     ament_python benchmark package
   g1_sim2sim/disturbances/injector.py model/action/observation injection (implemented)
   g1_sim2sim/disturbances/episode.py deterministic lockstep evaluator (implemented)
   g1_sim2sim/disturbances/smoke_eval.py smoke CLI (implemented)
+  configs/benchmark/default.yaml    three statistical presets (implemented)
+  g1_sim2sim/benchmark/config.py    protocol/scenario/search schema (implemented)
+  g1_sim2sim/benchmark/stats_engine.py Wilson CI + batch metrics (implemented)
+  g1_sim2sim/benchmark/seed_ledger.py deterministic seed ledger (implemented)
+  g1_sim2sim/benchmark/cache.py     SHA-256 content cache + fingerprints (implemented)
+  g1_sim2sim/benchmark/criteria.py  acceptance decisions (implemented)
+  g1_sim2sim/benchmark/evaluator.py batch evaluation + cache reuse (implemented)
+  g1_sim2sim/benchmark/bisection.py grid-screened radius solver (implemented)
+  g1_sim2sim/benchmark/cli.py       `g1_benchmark` CLI (implemented)
   launch/sim_g1_stand.launch.py     standing simulation launch (implemented)
   launch/sim2sim_g1.launch.py       closed-loop sim + policy launch (implemented)
   g1_sim2sim/policy/                ONNX session + metadata loading (planned)
   g1_sim2sim/execution/             full benchmark runner + scenarios (planned)
-  g1_sim2sim/robustness/            seed ledger, statistics, bisection (planned)
+  g1_sim2sim/robustness/            seed ledger, statistics, bisection (implemented in benchmark/)
   g1_sim2sim/adapters/isaaclab/     metadata/parity adapter (planned)
   g1_sim2sim/results/               metrics + report writers (planned)
 
-tests/                              contract, sim/ROS, DR/trainer, ONNX, parity, closed-loop, disturbance suites
+tests/                              contract, sim/ROS, DR/trainer, ONNX, parity, closed-loop, disturbance, statistical suites
 artifacts/policies/                 21 exported ONNX + metadata sidecars
 artifacts/golden_traces/            seven seed-101 golden traces + JSON summaries
 results/                            generated run outputs; cache is git-ignored
@@ -124,6 +133,9 @@ Rules:
 - `disturbances/` may import `mujoco`, NumPy, the contract, the sim, and the
   ONNX runner; it must not import `rclpy` or use wall-clock time for episode
   metrics. The ROS controller is the only ROS-aware disturbance adapter.
+- `benchmark/` may import the contract, sim, disturbance, inference, and SciPy
+  statistics modules; it must not import `rclpy`. Deterministic keys and metrics
+  never use wall-clock time; cache audit timestamps are not key inputs.
 - `ros_nodes/` adapts `execution/`/`disturbances/` primitives to DDS
   types/diagnostics.
 - `robustness/` consumes the lockstep `EpisodeResult`/`BenchmarkRunner`
@@ -384,9 +396,12 @@ for control_step in range(horizon_control):
 - Parallel evaluation uses one OS process per episode/worker with an explicit
   seed range; never share `MjData` or ONNX sessions across threads.
 - Task 7 provides the deterministic disturbed-episode primitive
-  (`run_disturbed_episode`) and the `g1_disturbance_smoke` CLI. The full
-  benchmark/statistics runner and the `python -m g1_sim2sim.execution.lockstep`
-  command remain planned for Task 8.
+  (`run_disturbed_episode`). Task 8 adds the statistical batch evaluator,
+  seed ledger, SHA-256 cache, grid-screened bisection solver, and
+  `g1_benchmark` CLI over the same primitive. The separate
+  `python -m g1_sim2sim.execution.lockstep` entry point is not required for
+  Task 8 scoring; Task 10 may add a full-matrix orchestrator around
+  `evaluate_policy_batch`/`find_robustness_radius`.
 
 ### 9.3 ROS 2 Jazzy Graph Mode
 
@@ -912,94 +927,349 @@ that domain randomization causes robustness improvements. Specific limitations:
   exact model of a physically mounted payload.
 - Combined-axis interactions are not implemented in Task 7.
 
-## 11. Robustness radius engine
+## 11. Statistical benchmark engine (Task 8)
 
-### Definitions
+Task 8 turns the Task 7 lockstep primitive into a reproducible statistical
+benchmark. It does **not** establish causal domain-randomization effects, and it
+does not make the current calibrated balance controllers into accurate
+locomotion policies. It provides the seed ledger, valid/invalid episode
+classification, Wilson intervals, content-addressed caching, and a
+grid-screened radius search that Task 9/10 can reuse.
 
-Task 7's axes use physical severities `s_i` (kg, m/s, ms, etc.), not a
-normalized `λ`. For policy π and axis i, let `p_i(s)` be the episode success
-rate under physical severity `s`, estimated with the same fixed episode seed
-suite. Let `p_min` be the required success probability (default 0.90). The
-robustness radius is
+### 11.1 Endpoints and scope
 
-```text
-r_i = max { s ∈ [0, s_max,i] : p_i(s) ≥ p_min }
-```
+The primary endpoint for the current `fast_calibrated` family is **physical
+survival over the configured horizon**. Survival and velocity tracking are
+distinct endpoints:
 
-Each axis returns a lower-bound radius (`lo`), so reported values are
-conservative. `s_max,i` is the finite upper bound from `axes_7.yaml`; a policy
-still passing there is reported as `≥ s_max,i`, not as infinite. A generic
-normalized tolerance is not meaningful across units, so Task 8 should use a
-per-axis tolerance such as 2% of `s_max,i`.
+- a completed episode is a valid survival observation;
+- a physical fall is a valid experimental failure;
+- a numerical, inference, or simulation error is an infrastructure failure;
+- survival does not imply accurate locomotion.
 
-### Success criterion
+The optional tracking-qualified endpoint uses separate `TrackingThresholds` for
+`vx`, `vy`, and `wz` RMSE. It is not enabled by default for the current
+controller family. A survival-only radius is not a validated locomotion-
+performance radius.
 
-An episode succeeds only if all of the following hold over the evaluation
-horizon (default 10 s = 500 control steps):
-
-1. No fall: pelvis height stays above 0.35 m, and roll/pitch stay below 0.8 rad
-   after the 0.5 s settling window.
-2. No invalid contact or simulation divergence (NaN, non-finite state).
-3. Tracking: for commanded velocity scenarios, the final 80% of the episode has
-   mean absolute error ≤ 0.25 m/s (vx, vy) and ≤ 0.30 rad/s (yaw). For the stand
-   scenario, planar drift ≤ 0.30 m.
-4. No command timeout or missing policy output in ROS Graph Mode.
-
-The exact thresholds live in scenario metadata and are written to results;
-changing them changes the meaning of a radius.
-
-### Bisection algorithm
+### 11.2 Module layout
 
 ```text
-evaluate(policy, axis, s, seeds) -> success_rate
-
-if evaluate(0) < p_min:
-    return UNSTABLE_AT_NOMINAL       # configuration bug; do not report a radius
-
-if evaluate(s_max) >= p_min:
-    return s_max                     # lower bound at domain limit
-
-lo, hi = 0.0, s_max
-while (hi - lo) > tol and iterations < max_iterations:
-    mid = 0.5 * (lo + hi)
-    if evaluate(mid) >= p_min:
-        lo = mid
-    else:
-        hi = mid
-
-return lo                            # conservative lower bound
+configs/benchmark/default.yaml       three presets (smoke/development/statistical)
+g1_sim2sim/benchmark/config.py       protocol, scenario, search, tracking schemas
+g1_sim2sim/benchmark/stats_engine.py Wilson CI + BatchMetrics
+g1_sim2sim/benchmark/seed_ledger.py  deterministic TrialScenario/SeedLedger
+g1_sim2sim/benchmark/cache.py        SHA-256 content-addressed cache + fingerprints
+g1_sim2sim/benchmark/criteria.py     empirical/Wilson acceptance decisions
+g1_sim2sim/benchmark/evaluator.py    batch evaluation through Task 7 episodes
+g1_sim2sim/benchmark/bisection.py    grid screening + bisection radius solver
+g1_sim2sim/benchmark/cli.py          `g1_benchmark evaluate|radius`
 ```
 
-Implementation requirements:
+No benchmark module imports `rclpy`. All quantitative evaluation uses the
+deterministic Python lockstep path.
 
-- Common random numbers: same seed set at every physical severity and across
-  policies, so differences reflect severity rather than noise.
-- Deterministic policy inference and simulator settings; isolated worker
-  processes; no ROS.
-- `N` episodes per evaluation (default 64), `p_min = 0.90`,
-  `tol = 0.02 · s_max,i`, `max_iterations = 10`; report Wilson intervals.
-- A monotonicity check is recorded for each axis. If the success curve is
-  non-monotone, results are marked and the conservative lower bracket is used.
-- Evaluate in lockstep mode only. ROS Graph Mode runs the same scenarios for
-  integration but is excluded from radius scores.
-- Scenarios: stand, forward 1.0 m/s, lateral 0.5 m/s, yaw 0.5 rad/s, and a
-  mixed command; the radius vector is reported per axis and per scenario.
-- One axis is active per episode; combined-axis interactions are a later
-  extension.
+### 11.3 Evaluation protocol and presets
 
-### Reporting
+`EvaluationProtocol` defines the protocol id/version, master seed, trials,
+duration, scenario profile, axis/severity, fall-rate threshold, confidence,
+acceptance mode, cache directory, optional tracking thresholds, policy
+provenance requirement, and optional independent confirmation seed.
+`SearchConfig` defines the screening grid size, normalized tolerance, maximum
+refinement iterations, and maximum unique severity evaluations.
 
-For each policy, report:
+The presets in `configs/benchmark/default.yaml` are starting budgets, not
+universal sufficiency claims:
 
-- the 7-vector of per-axis radii in each axis's physical unit (kg, m/s, ms, ...);
-- minimum radius, geometric mean of positive radii, and nominal success rate;
-- scenario breakdown and confidence intervals;
-- failures with seed, time, state, and active axis value.
+| Preset | Trials | Horizon | Scenario | Acceptance | Search |
+| --- | ---: | ---: | --- | --- | --- |
+| `smoke` | 8 | 4 s | fixed forward `[0.3, 0, 0]` | empirical | 3 grid points, tol 0.10, 2 iterations, 5 evaluations |
+| `development` | 20 | 6 s | sampled forward `[0.15, 0.45]` m/s | empirical | 5 grid points, tol 0.05, 8 iterations, 12 evaluations |
+| `statistical` | 64 | 10 s | sampled forward `[0.15, 0.45]` m/s | Wilson upper bound | 7 grid points, tol 0.02, 10 iterations, 15 evaluations |
 
-Because the axes have different units, a minimum or geometric mean across the
-raw physical radii is only a coarse summary. Report the per-axis vector as the
-primary result. No single scalar replaces it; a leaderboard may show a
-normalized-per-axis minimum/geometric mean alongside the physical vector.
+`smoke` is explicitly engineering verification. Eight zero-fall episodes do not
+establish a true fall probability below 10%. Twenty zero-fall episodes cannot
+pass a 10% two-sided 95% Wilson upper-bound criterion; the minimum zero-fall
+sample is 35. The statistical preset's confirmation seed is a design hook, not
+an executed confirmation study.
+
+Duration is recorded as requested and effective. Episodes advance in whole
+20 ms control intervals; the evaluator records the effective horizon.
+
+### 11.4 Wilson confidence interval
+
+`wilson_score_interval(k_falls, n_trials, confidence)` computes the two-sided
+Wilson score interval:
+
+```text
+p_hat = k / n
+z = NormalDist.ppf(1 - (1 - confidence)/2)
+den = 1 + z²/n
+center = (p_hat + z²/(2n)) / den
+half = z·sqrt(p_hat(1-p_hat)/n + z²/(4n²)) / den
+ci = [max(0, center-half), min(1, center+half)]
+```
+
+The implementation rejects non-integer counts, `n <= 0`, `k` outside
+`[0,n]`, and confidence outside `(0,1)`. It clamps boundaries and special-cases
+zero/all falls. Reference checks at 95% confidence: zero-fall upper bounds
+`0.27753` (n=10), `0.16113` (n=20), `0.05662` (n=64); 5/20 gives
+`[0.11186, 0.46870]`. The Wald interval is not used.
+
+### 11.5 Valid and invalid episodes
+
+`compute_batch_metrics` classifies every episode:
+
+| Termination | Counted as |
+| --- | --- |
+| `completed` | valid survival |
+| `fall` | valid physical failure |
+| `numerical_failure` | invalid infrastructure failure |
+| `inference_error` | invalid infrastructure failure |
+| `simulation_error` | invalid infrastructure failure |
+| missing trial | invalid/incomplete |
+
+`n_requested`, `n_attempted`, `n_valid`, `n_completed`, `n_falls`, category
+counts, `n_invalid`, and `n_missing` are reported separately. Fall and survival
+rates are conditional on valid physical episodes. Any infrastructure failure
+makes the batch ineligible for an ordinary PASS/FAIL decision; the conditional
+rate is still labelled clearly. Failed trials are not silently replaced.
+
+`BatchMetrics` reports survival-time mean/std/median/min (horizon-limited), mean
+per-episode RMSE over all valid physical episodes, mean per-episode RMSE over
+completed episodes only, mean torque norm, policy/provenance identity, effective
+parameters, unique scenario/seed/trajectory counts, and a statistical
+interpretation status. The mean of per-episode RMSEs is not pooled trajectory
+RMSE and is not presented as such.
+
+### 11.6 Scenario profiles and command sampling
+
+- `fixed_forward`: constant command `[0.3, 0, 0]`, nominal home initial state.
+  This reproduces the Task 7 smoke protocol.
+- `sampled_forward`: seeded uniform forward command in `[0.15, 0.45]` m/s,
+  lateral/yaw zero, held constant for the episode.
+- `sampled_multi_axis`: bounded seeded sampling of forward/lateral/yaw within
+  the Task 6 command limits. It is a separate, more demanding protocol and must
+  not be mixed with forward-only results.
+
+Only the nominal home initial state is implemented. The initial-state seed is
+recorded for future protocols, but no unvalidated random initial-state
+perturbation is applied.
+
+### 11.7 Deterministic seed ledger and common random numbers
+
+`SeedLedger` derives every seed with SHA-256 over canonical, domain-separated
+inputs:
+
+```text
+command_seed        = H("command", master, protocol, profile, trial)
+initial_state_seed  = H("initial_state", ...)
+episode_seed        = H("episode", ...)
+disturbance_seed    = H("disturbance", ..., axis)
+```
+
+Seeds are fixed-width non-negative 63-bit integers suitable for
+`numpy.random.default_rng`. Python's built-in `hash()` is never used. The
+command and initial-state streams are independent of axis and severity. The
+disturbance stream is domain-separated by axis but independent of severity, so
+the same push direction/noise realization is scaled by the new severity rather
+than replaced. Severity changes preserve commands, seeds, and the ledger's
+severity-independent `ledger_sha256`. A 64-trial ledger's first 20 scenarios
+match a 20-trial ledger under the same master seed/protocol.
+
+`TrialScenario` records scenario id, master/trial index, profile, protocol
+version, episode/command/initial-state/disturbance seeds, command, initial-state
+information, stochastic/deterministic flags, and a scenario SHA-256.
+`SeedLedger` exports JSON and CSV and can be reloaded to reproduce identical
+inputs without global RNG state.
+
+Policy identity, variant, training seed, evaluation order, and severity do not
+alter the paired command or disturbance realization. Push directions and
+observation-noise draws therefore match across policies for their common
+executed horizon.
+
+### 11.8 Deterministic repeats versus sampled evidence
+
+For a deterministic axis (friction, payload, PD, delay, solver) with a fixed
+command and nominal initial state, repeated episodes are deterministic repeats
+of the same effective scenario even though episode seeds differ. The metrics
+report `deterministic_repeat_only`; Wilson intervals are suppressed and
+confidence-bound acceptance returns `statistical_criterion_not_applicable`.
+Empirical smoke decisions may still be reported, labelled as engineering
+observations rather than population estimates. The 21 policy artifacts include
+three policy seeds per variant; these are not automatically independent
+RL-training replicates and are not pooled into an inflated training-level
+sample.
+
+### 11.9 Content-addressed cache
+
+The cache layout is:
+
+```text
+<cache_dir>/
+  episodes/<episode_config_sha256>.json
+  batches/<batch_config_sha256>.json
+  searches/<search_config_sha256>.json
+  ledger_index.csv
+```
+
+Episode identity covers the cache schema/implementation versions, evaluator
+fingerprint, ONNX SHA-256, sidecar SHA-256, contract SHA-256, recursively
+resolved MJCF/asset fingerprint, disturbance config SHA-256, axis mapping,
+requested/effective severity, duration/effective duration/control period,
+command, episode/disturbance seeds, initial-state configuration, scenario
+profile/protocol, MuJoCo/ONNX Runtime/NumPy versions, and deterministic
+inference settings. It deliberately excludes `n_trials`, confidence, acceptance
+threshold, tracking thresholds, and documentation changes so compatible batches
+can reuse episodes.
+
+The implementation fingerprint hashes the relevant evaluator, disturbance,
+simulation, observation-contract, and inference source files; it does not rely
+on the Git commit and does not include docs. The model fingerprint recursively
+hashes included MJCF files and referenced assets.
+
+Batch identity includes ordered episode keys, requested count, confidence,
+acceptance mode/threshold, tracking thresholds, aggregation protocol, stats
+engine version, protocol digest, and ledger digest. Changing confidence or the
+fall-rate threshold reuses episodes but invalidates the batch/search summary.
+Search identity additionally includes the policy/axis/context, screening grid,
+tolerance, iteration/evaluation budgets, and search algorithm version.
+
+Records are written atomically (temp file + `os.replace`), include config and
+result integrity digests, and are rejected with a warning if the key, schema,
+config digest, or result digest mismatches. Corrupt/partial records are not
+valid hits. Valid completed episodes and physical falls are cached; numerical/
+inference/simulation failures are audited but not reused as scientific
+observations. Trajectory arrays are not stored by default. The CSV audit index
+records record type, key, policy, axis, severities, scenario/ledger/protocol,
+trial count, hit/miss, validity, path, and timestamp. Timestamps do not enter
+keys. Task 8 is sequential; concurrent writers to one cache directory are not
+supported.
+
+### 11.10 Grid-screened bisection
+
+Severity is normalized for search only:
+
+```text
+u = (s - s_min) / (s_max - s_min)
+```
+
+The solver evaluates nominal `u=0` first, then a deterministic grid
+(`screening_points`, including 0 and 1). It reuses the nominal result and all
+grid points under one frozen randomization ledger.
+
+The returned radius is the last **confirmed passing requested severity**, never
+a bracket midpoint. The first failing bound is reported separately; the bracket
+width describes search/grid resolution, not a confidence interval. Search status
+values include `monotonic_converged`, `non_monotonic`, `upper_bound_censored`,
+`quantized`, `budget_exhausted`, `indeterminate`, `nominal_failed`,
+`nominal_tracking_failed`, `invalid_nominal_batch`, and `invalid_evaluation`.
+
+### 11.11 Non-monotonic responses
+
+Finite grid screening evaluates all grid points so a higher severity can reveal
+a pass after a lower-severity failure. If this occurs, the solver sets
+`monotonicity_violated=true`, preserves all observations, and reports the
+nominal-connected passing region as the conservative radius. The largest passing
+severity seen anywhere on the grid is reported separately as a diagnostic. A
+simple bisection search is not claimed to find the global maximum acceptable
+severity, and finite screening cannot prove that no unobserved failure pocket
+exists between sampled points.
+
+### 11.12 Severity quantization and effective deduplication
+
+Actuator delay quantizes to integer milliseconds. Solver severity produces
+discrete effective timestep/decimation levels and also changes iterations and
+`impratio`, so equality of timestep alone is not treated as equivalence. The
+solver derives an effective-configuration key from the injector's non-mutating
+preview (excluding time-dependent push activation fields). Requested severities
+that resolve to the same effective configuration reuse the prior evaluation and
+do not consume additional simulator episodes. If refinement cannot produce a new
+effective configuration, the search terminates as `quantized`.
+
+### 11.13 Upper-bound censoring
+
+If every screened point passes, the result is `upper_bound_censored`: the largest
+tested severity is reported as the largest demonstrated passing severity, the
+first failing bound is undefined, and the actual threshold crossing is marked
+unobserved. This is not an exact physical robustness limit. The Task 8 pilots
+observed censoring for friction and actuator delay over their smoke ranges.
+
+### 11.14 Nominal failure, tracking failure, and indeterminacy
+
+- If the nominal batch is invalid/incomplete, the result is
+  `invalid_nominal_batch`; no radius is reported.
+- If nominal survival fails the selected criterion, the result is
+  `nominal_failed`, `nominal_passed=false`, and the radius is `null`; this is
+  not a measured radius of zero.
+- If tracking-qualified mode is enabled and nominal tracking fails, the result
+  is `nominal_tracking_failed`; survival is reported separately.
+- If the first non-passing screened point is statistically indeterminate, the
+  search returns `indeterminate`, keeps the last confirmed pass, and does not
+  convert insufficient evidence into a physical failure.
+- In Wilson upper-bound mode, interval overlap with the threshold is
+  `indeterminate`; a lower bound above threshold is `fail`; an upper bound at or
+  below threshold is `pass`.
+
+### 11.15 Acceptance modes
+
+`evaluate_acceptance` separates the physical endpoint from the statistical rule:
+
+- `empirical`: pass if `fall_rate <= max_fall_rate`. Exploratory/development
+  only. A pass does not prove the true fall probability is below the threshold.
+- `wilson_upper`: pass only if `wilson_ci_high <= max_fall_rate`; fail if
+  `wilson_ci_low > max_fall_rate`; otherwise `indeterminate`.
+- Invalid/incomplete batches cannot pass.
+- Deterministic-repeat evidence cannot be used for confidence-bound acceptance.
+
+Optional tracking qualification requires the selected survival criterion plus
+explicit per-axis RMSE thresholds. It is not enabled by default.
+
+### 11.16 Radius reporting and limitations
+
+`BisectionResult` reports policy identity/provenance, axis/unit, endpoint type,
+acceptance mode/threshold/confidence, trials/horizon/profile/ledger digest,
+status, nominal survival/tracking status, physical and normalized radius, last
+passing and first failing severities, normalized width, censoring,
+monotonicity, largest tested pass, metrics at radius, nominal metrics, every
+probed point, unique evaluations, refinement iterations, cache keys/hits/misses,
+simulator episodes executed, wall time, termination reason, and interpretation
+notes.
+
+Because axes have different units, the physical per-axis vector is the primary
+result. A minimum or geometric mean of raw physical radii is only a coarse
+summary; normalized coordinates are search conveniences, not a scientifically
+valid cross-axis weighting.
+
+### 11.17 Independent confirmation and selection effects
+
+A separate master seed or explicit confirmation ledger can be used to confirm an
+estimated radius. Choosing the best passing point from many search evaluations
+introduces selection effects; a pointwise 95% Wilson interval at the selected
+radius is not a simultaneous 95% statement over the whole search, all axes, or
+all policies. Task 8 does not implement formal multiple-comparison correction,
+causal ablation inference, or independent held-out confirmation of every radius.
+These limitations are carried into Task 10's reporting requirements.
+
+### 11.18 Reproduction
+
+The tracked usage guide is `docs/BENCHMARK.md`. Core commands:
+
+```bash
+ros2 run g1_sim2sim g1_benchmark evaluate \
+  --preset smoke --policy-variant full_dr --policy-seed 101 \
+  --axis push_impulse_mps --severity 0.8 --n-trials 8 --duration 4.0 \
+  --master-seed 2026 --scenario-profile sampled_forward \
+  --cache-dir /tmp/opencode/g1_task8_cache --output /tmp/opencode/eval.json
+
+ros2 run g1_sim2sim g1_benchmark radius \
+  --preset smoke --policy-variant full_dr --policy-seed 101 \
+  --axis push_impulse_mps --n-trials 8 --duration 4.0 \
+  --master-seed 2026 --scenario-profile sampled_forward \
+  --screening-points 5 --max-iter 4 --max-evaluations 9 --tol 0.05 \
+  --acceptance-mode empirical \
+  --cache-dir /tmp/opencode/g1_task8_cache --output /tmp/opencode/radius.json
+```
 
 ## 12. Isaac Lab cross-engine adapter
 
@@ -1099,10 +1369,15 @@ divergence source if the platform cannot guarantee it).
 | ROS 2 `disturbance_injector_node` + command/ack/telemetry topics | implemented, live seven-axis verification passed |
 | `g1_disturbance_smoke` CLI | implemented, full_dr/baseline_none smoke runs completed |
 | Disturbance suite (12 primary tests; 58 total) | implemented, passing |
-| Fast Lockstep benchmark/statistics CLI | planned |
+| Benchmark protocol schema + 3 presets | implemented, validated |
+| Wilson CI + BatchMetrics with infrastructure-failure separation | implemented, reference-tested |
+| Deterministic SeedLedger + JSON/CSV export + common random numbers | implemented, tested |
+| SHA-256 episode/batch/search cache + integrity/audit | implemented, tested |
+| `evaluate_policy_batch` + cache replay | implemented, real MuJoCo tested |
+| Grid-screened bisection + non-monotonic/censoring/quantization handling | implemented, synthetic + real pilot tested |
+| `g1_benchmark` evaluate/radius CLI | implemented, 12 Task 8 tests; 70 total |
 | ROS 2 evaluator node | planned |
-| Seed ledger, statistical metrics, result cache | planned |
-| Bisection radius engine (physical severity, section 11) | planned |
+| Task 10 full-matrix orchestrator / independent confirmation | planned |
 | Isaac Lab adapter / parity harness | planned |
 | Results/report CLI and CI | planned |
 

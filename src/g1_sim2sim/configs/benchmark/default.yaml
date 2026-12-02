@@ -1,0 +1,124 @@
+# Statistical benchmark presets for Task 8.
+#
+# These are evaluation protocols, not claims about how many trials are needed
+# for every statistical conclusion. Severity is physical (axis-specific), not a
+# normalized lambda. The default axis/severity is a nominal push point; the CLI
+# overrides it for single-point evaluations and radius searches.
+schema_version: "1.0"
+
+presets:
+  smoke:
+    description: >-
+      Exploratory engineering-verification protocol. Eight successful episodes
+      do not establish that the true fall probability is below 10%.
+    statistical_disclaimer: >-
+      Exploratory only. Eight samples are too small for a 10% Wilson
+      upper-bound claim; this preset is for software verification and smoke
+      demonstrations, not publication-level robustness evidence.
+    protocol:
+      protocol_id: smoke
+      protocol_version: "1.0"
+      master_seed: 2026
+      n_trials: 8
+      duration_sec: 4.0
+      scenario_profile:
+        name: fixed_forward
+        fixed_command: [0.3, 0.0, 0.0]
+        initial_state_strategy: nominal
+        description: "Task 7 smoke reproduction: fixed forward command."
+      axis_name: push_impulse_mps
+      severity: 0.0
+      max_fall_rate: 0.10
+      confidence: 0.95
+      acceptance_mode: empirical
+      cache_dir: results/cache
+      policy_provenance_requirement: any
+      notes: >-
+        Fixed command, nominal initial state, seeded disturbance realization.
+        Deterministic axes repeated here are deterministic-repeat evidence, not
+        independent samples.
+    search:
+      screening_points: 3
+      tol: 0.10
+      max_iterations: 2
+      max_evaluations: 5
+
+  development:
+    description: >-
+      Intermediate development protocol for repeatability and performance
+      profiling. Not publication-level evidence.
+    statistical_disclaimer: >-
+      Development only. Twenty trials cannot pass a 10% two-sided 95% Wilson
+      upper-bound criterion even with zero observed falls; use the statistical
+      preset for confidence-bound acceptance.
+    protocol:
+      protocol_id: development
+      protocol_version: "1.0"
+      master_seed: 2026
+      n_trials: 20
+      duration_sec: 6.0
+      scenario_profile:
+        name: sampled_forward
+        command_bounds:
+          vx: [0.15, 0.45]
+          vy: [0.0, 0.0]
+          wz: [0.0, 0.0]
+        initial_state_strategy: nominal
+        description: "Seeded forward command in [0.15, 0.45] m/s."
+      axis_name: push_impulse_mps
+      severity: 0.0
+      max_fall_rate: 0.10
+      confidence: 0.95
+      acceptance_mode: empirical
+      cache_dir: results/cache
+      policy_provenance_requirement: any
+      notes: >-
+        The sampled-command distribution is frozen before observing policy
+        performance. Do not adapt it after seeing outcomes.
+    search:
+      screening_points: 5
+      tol: 0.05
+      max_iterations: 8
+      max_evaluations: 12
+
+  statistical:
+    description: >-
+      Larger sampled evaluation protocol planned for Task 10. Not executed
+      over the full policy matrix by Task 8.
+    statistical_disclaimer: >-
+      Conditional on the declared sampled-command distribution, simulator,
+      policy, disturbance axis, severity, and episode horizon. A pointwise
+      Wilson interval is not a simultaneous statement over the entire search,
+      and policy seeds are not independent RL-training replicates.
+    protocol:
+      protocol_id: statistical
+      protocol_version: "1.0"
+      master_seed: 2026
+      n_trials: 64
+      duration_sec: 10.0
+      scenario_profile:
+        name: sampled_forward
+        command_bounds:
+          vx: [0.15, 0.45]
+          vy: [0.0, 0.0]
+          wz: [0.0, 0.0]
+        initial_state_strategy: nominal
+        description: "Seeded forward command in [0.15, 0.45] m/s."
+      axis_name: push_impulse_mps
+      severity: 0.0
+      max_fall_rate: 0.10
+      confidence: 0.95
+      acceptance_mode: wilson_upper
+      cache_dir: results/cache
+      policy_provenance_requirement: any
+      independent_confirmation_master_seed: 2027
+      notes: >-
+        64 zero-fall trials give a 95% Wilson upper bound near 0.0566, below
+        the 10% threshold. This is a starting budget, not a universal
+        sufficiency claim.
+    search:
+      screening_points: 7
+      tol: 0.02
+      max_iterations: 10
+      max_evaluations: 15
+      confirmation_master_seed: 2027

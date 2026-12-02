@@ -1,0 +1,238 @@
+# Final Task 10 calibrated-family ablation profiles.
+#
+# These profiles orchestrate the existing Task 8 protocol/search machinery. They
+# do not change policy weights, nominal physics, disturbance mappings, fall
+# thresholds, or tracking requirements. The native policy family is a
+# deterministic fast_calibrated controller family, not an independently
+# RL-trained LOO training experiment.
+schema_version: "1.0"
+run_id_prefix: "g1-task10"
+
+defaults:
+  cache_dir: "results/cache/task10"
+  output_dir: "results"
+  resume: true
+  include_external_reference: false
+  allow_incomplete_report: false
+  tracking_thresholds: null
+  execution_budget:
+    max_new_episodes: null
+    max_cells: null
+    max_wall_time_sec: null
+    dry_run: false
+    stop_after_cell: false
+    max_batch_overrun_episodes: 8
+  reporting:
+    dpi: 220
+    png: true
+    svg: false
+    representative_seed: 101
+    fall_rate_axes:
+      - push_impulse_mps
+      - friction_scale
+      - payload_mass_kg
+      - actuator_delay_ms
+    observation_noise_variants:
+      - full_dr
+      - baseline_none
+      - loo_no_obs_noise
+    nominal_axis_preference:
+      - push_impulse_mps
+      - friction_scale
+      - payload_mass_kg
+      - actuator_delay_ms
+      - pd_kp_kd_drop
+      - obs_noise_scale
+      - solver_dt_scale
+    descriptive_resolution: 0.05
+    planning_episodes_per_second: 3.0
+  aggregation_methodology: >-
+    For each disturbance axis, normalize the raw operational radius by the
+    configured physical severity bounds:
+    normalized_radius = (radius - severity_min) / (severity_max - severity_min).
+    Aggregate defined normalized radii across calibrated policy seeds with the
+    mean, median, minimum, maximum, and descriptive population standard
+    deviation. Do not pool episode outcomes across seeds and do not average
+    Wilson bounds. Preserve seed-level radii, statuses, censoring, brackets, and
+    per-policy Wilson intervals.
+  ranking_methodology: >-
+    Descriptive operational-score ordering only. Primary ranking uses the
+    complete seven-axis paired full_dr-minus-LOO difference. Factors without
+    complete seven-axis support are not ranked against factors that have it;
+    their on-axis order is reported separately. Values closer than the declared
+    descriptive resolution are shown as resolution-limited ties. No statistical
+    significance or causal training-factor attribution is implied.
+
+factors:
+  - factor: ground_friction
+    loo_variant: loo_no_friction
+    primary_axis: friction_scale
+    description: Ground/foot sliding-friction randomization factor.
+  - factor: mass_com
+    loo_variant: loo_no_mass_com
+    primary_axis: payload_mass_kg
+    description: Torso payload mass and centre-of-mass randomization factor.
+  - factor: actuator_pd
+    loo_variant: loo_no_actuator_pd
+    primary_axis: pd_kp_kd_drop
+    description: Actuator PD gain and torque randomization factor.
+  - factor: external_push
+    loo_variant: loo_no_push
+    primary_axis: push_impulse_mps
+    description: Scheduled floating-base push randomization factor.
+  - factor: observation_noise
+    loo_variant: loo_no_obs_noise
+    primary_axis: obs_noise_scale
+    description: Observation-noise randomization factor.
+
+profiles:
+  quick:
+    label: "Quick integration run"
+    scope: "partial_integration_run"
+    purpose: >-
+      Fast end-to-end orchestration, cache, reporting, and CLI verification.
+      This is deliberately a partial matrix and must never be presented as the
+      complete seven-variant ablation experiment.
+    variants: [full_dr, baseline_none, loo_no_push]
+    policy_seeds: [101]
+    axes: [push_impulse_mps, friction_scale]
+    preset: smoke
+    n_trials: 2
+    duration_sec: 4.0
+    scenario_profile:
+      name: sampled_forward
+      command_bounds:
+        vx: [0.15, 0.45]
+        vy: [0.0, 0.0]
+        wz: [0.0, 0.0]
+      initial_state_strategy: nominal
+      description: "Seeded forward command in [0.15, 0.45] m/s."
+    master_seed: 2026
+    acceptance_mode: empirical
+    max_fall_rate: 0.10
+    confidence: 0.95
+    search:
+      screening_points: 3
+      tol: 0.10
+      max_iterations: 1
+      max_evaluations: 4
+    cache_dir: "/tmp/opencode/g1_task10_quick/cache"
+    output_dir: "/tmp/opencode/g1_task10_quick/results"
+    resume: true
+    allow_incomplete_report: true
+    notes: >-
+      Partial integration profile. Two trials and a 10% empirical threshold mean
+      any observed physical fall fails the empirical batch criterion.
+
+  full_exploratory:
+    label: "Full exploratory calibrated-family matrix"
+    scope: "full_exploratory_matrix"
+    purpose: >-
+      Primary Task 10 experiment: 21 calibrated ONNX policies, seven evaluation
+      axes, 147 policy-axis radius searches, 49 variant-axis aggregate cells,
+      and 105 matched factor/seed/axis paired comparisons. Exploratory, not
+      publication-level statistical confirmation.
+    variants:
+      - baseline_none
+      - full_dr
+      - loo_no_friction
+      - loo_no_mass_com
+      - loo_no_actuator_pd
+      - loo_no_push
+      - loo_no_obs_noise
+    policy_seeds: [101, 202, 303]
+    axes:
+      - friction_scale
+      - payload_mass_kg
+      - push_impulse_mps
+      - actuator_delay_ms
+      - obs_noise_scale
+      - pd_kp_kd_drop
+      - solver_dt_scale
+    preset: development
+    n_trials: 8
+    duration_sec: 4.0
+    scenario_profile:
+      name: sampled_forward
+      command_bounds:
+        vx: [0.15, 0.45]
+        vy: [0.0, 0.0]
+        wz: [0.0, 0.0]
+      initial_state_strategy: nominal
+      description: "Seeded forward command in [0.15, 0.45] m/s."
+    master_seed: 2026
+    acceptance_mode: empirical
+    max_fall_rate: 0.10
+    confidence: 0.95
+    tracking_thresholds: null
+    search:
+      screening_points: 5
+      tol: 0.05
+      max_iterations: 4
+      max_evaluations: 9
+    cache_dir: "results/cache/task10"
+    output_dir: "results"
+    resume: true
+    allow_incomplete_report: true
+    notes: >-
+      Eight trials with a 10% empirical fall-rate threshold are exploratory:
+      any observed physical fall fails the empirical batch criterion. Pointwise
+      Wilson intervals are not simultaneous over the search. Policy seeds are
+      calibration seeds, not independent RL-training replicates.
+
+  full_statistical:
+    label: "Full statistical profile (available, not executed by default)"
+    scope: "full_statistical_matrix"
+    purpose: >-
+      Larger optional research profile for future execution. It is implemented
+      and validated but is not automatically run by Task 10 because the full
+      21-policy by seven-axis matrix requires many hours on the current host.
+    variants:
+      - baseline_none
+      - full_dr
+      - loo_no_friction
+      - loo_no_mass_com
+      - loo_no_actuator_pd
+      - loo_no_push
+      - loo_no_obs_noise
+    policy_seeds: [101, 202, 303]
+    axes:
+      - friction_scale
+      - payload_mass_kg
+      - push_impulse_mps
+      - actuator_delay_ms
+      - obs_noise_scale
+      - pd_kp_kd_drop
+      - solver_dt_scale
+    preset: statistical
+    n_trials: 64
+    duration_sec: 10.0
+    scenario_profile:
+      name: sampled_forward
+      command_bounds:
+        vx: [0.15, 0.45]
+        vy: [0.0, 0.0]
+        wz: [0.0, 0.0]
+      initial_state_strategy: nominal
+      description: "Seeded forward command in [0.15, 0.45] m/s."
+    master_seed: 2026
+    acceptance_mode: wilson_upper
+    max_fall_rate: 0.10
+    confidence: 0.95
+    tracking_thresholds: null
+    search:
+      screening_points: 7
+      tol: 0.02
+      max_iterations: 10
+      max_evaluations: 15
+    cache_dir: "results/cache/task10_statistical"
+    output_dir: "results/statistical"
+    resume: true
+    allow_incomplete_report: true
+    independent_confirmation_master_seed: 2027
+    execution_budget:
+      max_batch_overrun_episodes: 64
+    notes: >-
+      Optional larger profile. Sixty-four zero-fall trials give a 95% Wilson
+      upper bound near 0.0566. The confirmation master seed is a design hook;
+      Task 10 does not execute the full statistical matrix by default.

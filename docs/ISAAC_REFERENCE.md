@@ -305,14 +305,28 @@ Blockers:
 3. No source-engine traces or matched PhysX evaluation metrics are published, so
    a cross-engine degradation claim is unsupported.
 
-Task 10 can proceed for the calibrated family independently. For external
-references it should:
+## 13. Task 10 status and external-policy handoff
 
-- treat registered genuine policies as a separate baseline group;
-- never merge them into the five-factor calibrated-family LOO attribution;
-- consume `IsaacLabPolicyAdapter`, `evaluate_policy_batch`,
-  `find_robustness_radius`, `ResultCache`, and `CacheIdentityContext`;
-- read the registry at
-  `src/g1_sim2sim/configs/isaac_adapter/reference_registry.yaml` plus the ignored
-  local `artifacts/reference_policies/registry.json`;
-- keep synthetic fixtures in a separate `synthetic_adapter_fixture` group.
+Task 10 completed the calibrated-family orchestration/reporting stack without
+fabricating an external reference. Current status:
+
+| Area | Status |
+| --- | --- |
+| Calibrated-family matrix orchestration (`g1_run_benchmark`) | implemented |
+| Full exploratory 21-policy × 7-axis matrix | **complete**: 147/147 cells (63 converged, 84 censored, 0 invalid); published in `results/` |
+| Full statistical 64-trial profile | implemented, **not executed** |
+| Genuine compatible external policy | **unavailable / blocked** |
+| Genuine external nominal or seven-axis evaluation | **not executed** |
+| Synthetic adapter fixture verification | complete (software evidence only) |
+| Matched PhysX source-engine traces | **not available** |
+| Quantitative PhysX-to-MuJoCo degradation claim | **not established** |
+
+The Task 10 report keeps external candidates out of the calibrated-family LOO
+table. `g1_run_benchmark --include-external-reference` fails closed while no
+compatible local artifact exists. When one becomes available, it must be
+validated with `g1_reference`, executed as a separate comparison group, and
+reported with its own provenance and supported-axis list; it must never be
+inserted as an eighth LOO variant.
+
+See `results/tables/external_reference_status.csv` and
+`results/reports/ABLATION_REPORT.md` for the generated status table.

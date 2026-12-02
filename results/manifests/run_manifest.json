@@ -1,0 +1,861 @@
+{
+  "execution_metadata": {
+    "aggregation_methodology": "For each disturbance axis, normalize the raw operational radius by the configured physical severity bounds: normalized_radius = (radius - severity_min) / (severity_max - severity_min). Aggregate defined normalized radii across calibrated policy seeds with the mean, median, minimum, maximum, and descriptive population standard deviation. Do not pool episode outcomes across seeds and do not average Wilson bounds. Preserve seed-level radii, statuses, censoring, brackets, and per-policy Wilson intervals.",
+    "all_dependency_versions": {
+      "PyYAML": "6.0.3",
+      "matplotlib": "3.11.1",
+      "mujoco": "4.0.1",
+      "numpy": "1.26.4",
+      "onnx": "1.17.0",
+      "onnxruntime": "1.31.1",
+      "pydantic": "2.14.4",
+      "scipy": "1.12.0",
+      "torch": "2.6.0+cu124"
+    },
+    "cache_dir": "results/cache/task10",
+    "execution_budget": {
+      "dry_run": false,
+      "max_batch_overrun_episodes": 8,
+      "max_cells": null,
+      "max_new_episodes": null,
+      "max_wall_time_sec": 600.0,
+      "stop_after_cell": false
+    },
+    "generated_utc": "2026-12-02T14:39:43.760075+00:00",
+    "git": {
+      "dirty": true,
+      "revision": "dfb8d2cc1f29ff0198c7425810be03d836a41856",
+      "status_short": [
+        " M docs/ARCHITECTURE.md",
+        " M docs/BENCHMARK.md",
+        " M docs/ISAAC_REFERENCE.md",
+        " M src/g1_sim2sim/g1_sim2sim/benchmark/__init__.py",
+        " M src/g1_sim2sim/g1_sim2sim/ros_nodes/disturbance_injector_node.py",
+        " M src/g1_sim2sim/g1_sim2sim/ros_nodes/mujoco_sim_node.py",
+        " M src/g1_sim2sim/g1_sim2sim/ros_nodes/onnx_policy_node.py",
+        " M src/g1_sim2sim/setup.py",
+        " M tests/test_02_mujoco_sim.py",
+        "?? README.md",
+        "?? results/",
+        "?? src/g1_sim2sim/configs/benchmark/ablation.yaml",
+        "?? src/g1_sim2sim/g1_sim2sim/benchmark/ablation_cli.py",
+        "?? src/g1_sim2sim/g1_sim2sim/benchmark/ablation_config.py",
+        "?? src/g1_sim2sim/g1_sim2sim/benchmark/ablation_orchestrator.py",
+        "?? src/g1_sim2sim/g1_sim2sim/benchmark/aggregation.py",
+        "?? src/g1_sim2sim/g1_sim2sim/benchmark/checkpoint.py",
+        "?? src/g1_sim2sim/g1_sim2sim/benchmark/plots.py",
+        "?? src/g1_sim2sim/g1_sim2sim/benchmark/policy_discovery.py",
+        "?? src/g1_sim2sim/g1_sim2sim/benchmark/report_generator.py",
+        "?? src/g1_sim2sim/g1_sim2sim/benchmark/run_manifest.py",
+        "?? src/g1_sim2sim/g1_sim2sim/benchmark/sensitivity.py",
+        "?? tests/test_10_ablation_report.py"
+      ]
+    },
+    "hostname": "Acer-Nitro-V",
+    "output_dir": "results",
+    "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+    "profile_id": "full_exploratory",
+    "ranking_methodology": "Descriptive operational-score ordering only. Primary ranking uses the complete seven-axis paired full_dr-minus-LOO difference. Factors without complete seven-axis support are not ranked against factors that have it; their on-axis order is reported separately. Values closer than the declared descriptive resolution are shown as resolution-limited ties. No statistical significance or causal training-factor attribution is implied.",
+    "reporting": {
+      "descriptive_resolution": 0.05,
+      "dpi": 220,
+      "fall_rate_axes": [
+        "push_impulse_mps",
+        "friction_scale",
+        "payload_mass_kg",
+        "actuator_delay_ms"
+      ],
+      "nominal_axis_preference": [
+        "push_impulse_mps",
+        "friction_scale",
+        "payload_mass_kg",
+        "actuator_delay_ms",
+        "pd_kp_kd_drop",
+        "obs_noise_scale",
+        "solver_dt_scale"
+      ],
+      "observation_noise_variants": [
+        "full_dr",
+        "baseline_none",
+        "loo_no_obs_noise"
+      ],
+      "planning_episodes_per_second": 3.0,
+      "png": true,
+      "representative_seed": 101,
+      "svg": false
+    },
+    "resume_requested": true,
+    "run_dir": "results/runs/g1-task10-full_exploratory-d40ed8a8d862",
+    "run_id": "g1-task10-full_exploratory-d40ed8a8d862",
+    "user": "kunal"
+  },
+  "manifest_digest": "d40ed8a8d8621344a75f056c88d2585d5f7c985841f1ce18744eb862d5330fc7",
+  "run_id": "g1-task10-full_exploratory-d40ed8a8d862",
+  "schema_version": "1.0",
+  "scientific_identity": {
+    "acceptance": {
+      "confidence": 0.95,
+      "max_fall_rate": 0.1,
+      "mode": "empirical"
+    },
+    "axis_protocols": {
+      "actuator_delay_ms": {
+        "axis_spec_sha256": "21a0394d2aa039d70138353c89c494dce8662160390c8037070266b56b5db697",
+        "protocol": {
+          "acceptance_mode": "empirical",
+          "axis_name": "actuator_delay_ms",
+          "confidence": 0.95,
+          "duration_sec": 4.0,
+          "independent_confirmation_master_seed": null,
+          "master_seed": 2026,
+          "max_fall_rate": 0.1,
+          "n_trials": 8,
+          "policy_provenance_requirement": "calibrated_only",
+          "protocol_id": "task10_full_exploratory",
+          "protocol_version": "1.0",
+          "scenario_profile": {
+            "command_bounds": {
+              "vx": [
+                0.15,
+                0.45
+              ],
+              "vy": [
+                0.0,
+                0.0
+              ],
+              "wz": [
+                0.0,
+                0.0
+              ]
+            },
+            "fixed_command": null,
+            "initial_state_strategy": "nominal",
+            "name": "sampled_forward"
+          },
+          "severity": 0.0,
+          "tracking_thresholds": null
+        },
+        "protocol_sha256": "72747b5c816eeed9ac3c9ec16903229136ff701bc3e4638db1b938b137f567b0",
+        "seed_ledger_sha256": "ff8a38a14d8558601e9a7347853f5097f7d81a236230f08262ec11dc6caf74ae"
+      },
+      "friction_scale": {
+        "axis_spec_sha256": "fccd7b85e1fd0b581d53567d85929a57501ab461f00b47e952d85b0f53d8f6ae",
+        "protocol": {
+          "acceptance_mode": "empirical",
+          "axis_name": "friction_scale",
+          "confidence": 0.95,
+          "duration_sec": 4.0,
+          "independent_confirmation_master_seed": null,
+          "master_seed": 2026,
+          "max_fall_rate": 0.1,
+          "n_trials": 8,
+          "policy_provenance_requirement": "calibrated_only",
+          "protocol_id": "task10_full_exploratory",
+          "protocol_version": "1.0",
+          "scenario_profile": {
+            "command_bounds": {
+              "vx": [
+                0.15,
+                0.45
+              ],
+              "vy": [
+                0.0,
+                0.0
+              ],
+              "wz": [
+                0.0,
+                0.0
+              ]
+            },
+            "fixed_command": null,
+            "initial_state_strategy": "nominal",
+            "name": "sampled_forward"
+          },
+          "severity": 0.0,
+          "tracking_thresholds": null
+        },
+        "protocol_sha256": "1ff37b6c99533a6e84ae2ac47ccdad14d974b9e022af09e705391937683f780c",
+        "seed_ledger_sha256": "aa06e2fc5023eda848d6679c5d7bc73f4f06b8ab2c465ef87f5585079c824b13"
+      },
+      "obs_noise_scale": {
+        "axis_spec_sha256": "30b19f78f01a8f6c2e636844dc890ad98684ff6ee1846b5b41323224bf05dbec",
+        "protocol": {
+          "acceptance_mode": "empirical",
+          "axis_name": "obs_noise_scale",
+          "confidence": 0.95,
+          "duration_sec": 4.0,
+          "independent_confirmation_master_seed": null,
+          "master_seed": 2026,
+          "max_fall_rate": 0.1,
+          "n_trials": 8,
+          "policy_provenance_requirement": "calibrated_only",
+          "protocol_id": "task10_full_exploratory",
+          "protocol_version": "1.0",
+          "scenario_profile": {
+            "command_bounds": {
+              "vx": [
+                0.15,
+                0.45
+              ],
+              "vy": [
+                0.0,
+                0.0
+              ],
+              "wz": [
+                0.0,
+                0.0
+              ]
+            },
+            "fixed_command": null,
+            "initial_state_strategy": "nominal",
+            "name": "sampled_forward"
+          },
+          "severity": 0.0,
+          "tracking_thresholds": null
+        },
+        "protocol_sha256": "6a3caae89750b209e1e601299439363374a5f11df52793e15c14f31140b2d5c5",
+        "seed_ledger_sha256": "1e36c20a90b170d789063604b983890d6cee509801d90bba2ee622ee9341ecca"
+      },
+      "payload_mass_kg": {
+        "axis_spec_sha256": "1ceecc7a3f7c448a668212077b053ae3ead1f6f3c33f2ea5706be5d833c516f4",
+        "protocol": {
+          "acceptance_mode": "empirical",
+          "axis_name": "payload_mass_kg",
+          "confidence": 0.95,
+          "duration_sec": 4.0,
+          "independent_confirmation_master_seed": null,
+          "master_seed": 2026,
+          "max_fall_rate": 0.1,
+          "n_trials": 8,
+          "policy_provenance_requirement": "calibrated_only",
+          "protocol_id": "task10_full_exploratory",
+          "protocol_version": "1.0",
+          "scenario_profile": {
+            "command_bounds": {
+              "vx": [
+                0.15,
+                0.45
+              ],
+              "vy": [
+                0.0,
+                0.0
+              ],
+              "wz": [
+                0.0,
+                0.0
+              ]
+            },
+            "fixed_command": null,
+            "initial_state_strategy": "nominal",
+            "name": "sampled_forward"
+          },
+          "severity": 0.0,
+          "tracking_thresholds": null
+        },
+        "protocol_sha256": "45d4dbf52bd01f75cd1463a7d9b506945d0be4dccc3bfaed5883d9eea64a9ed3",
+        "seed_ledger_sha256": "c6cfeea5063ffc600f5b766517068abdad884abe90d3046c1b1573405a511844"
+      },
+      "pd_kp_kd_drop": {
+        "axis_spec_sha256": "0fccc32cc4ccfb9c0e5cfb67226fe1d43191ca1ef7fdf9b02ae70f16cd9167b3",
+        "protocol": {
+          "acceptance_mode": "empirical",
+          "axis_name": "pd_kp_kd_drop",
+          "confidence": 0.95,
+          "duration_sec": 4.0,
+          "independent_confirmation_master_seed": null,
+          "master_seed": 2026,
+          "max_fall_rate": 0.1,
+          "n_trials": 8,
+          "policy_provenance_requirement": "calibrated_only",
+          "protocol_id": "task10_full_exploratory",
+          "protocol_version": "1.0",
+          "scenario_profile": {
+            "command_bounds": {
+              "vx": [
+                0.15,
+                0.45
+              ],
+              "vy": [
+                0.0,
+                0.0
+              ],
+              "wz": [
+                0.0,
+                0.0
+              ]
+            },
+            "fixed_command": null,
+            "initial_state_strategy": "nominal",
+            "name": "sampled_forward"
+          },
+          "severity": 0.0,
+          "tracking_thresholds": null
+        },
+        "protocol_sha256": "cfd67a727684af2bb960f6589099062402c42afd68d8875bfde3ac9ed7f8d9fa",
+        "seed_ledger_sha256": "bc4a1be33509408a7b2a076258c77812eb2681b364121602aec3b6dd48f28107"
+      },
+      "push_impulse_mps": {
+        "axis_spec_sha256": "049199d4d5f80b2eca5ea3a7c09c3ba443c7fcafd97a1b7d1243474aa126935a",
+        "protocol": {
+          "acceptance_mode": "empirical",
+          "axis_name": "push_impulse_mps",
+          "confidence": 0.95,
+          "duration_sec": 4.0,
+          "independent_confirmation_master_seed": null,
+          "master_seed": 2026,
+          "max_fall_rate": 0.1,
+          "n_trials": 8,
+          "policy_provenance_requirement": "calibrated_only",
+          "protocol_id": "task10_full_exploratory",
+          "protocol_version": "1.0",
+          "scenario_profile": {
+            "command_bounds": {
+              "vx": [
+                0.15,
+                0.45
+              ],
+              "vy": [
+                0.0,
+                0.0
+              ],
+              "wz": [
+                0.0,
+                0.0
+              ]
+            },
+            "fixed_command": null,
+            "initial_state_strategy": "nominal",
+            "name": "sampled_forward"
+          },
+          "severity": 0.0,
+          "tracking_thresholds": null
+        },
+        "protocol_sha256": "fbf37dba2718696fcb3874102975afcc5f6d864c5a817e6fa92749e3419867b2",
+        "seed_ledger_sha256": "7b4b22a993ee1d00f9bf24524a46f89d682331c28d2e1fb8215a0ac84e189a80"
+      },
+      "solver_dt_scale": {
+        "axis_spec_sha256": "179d77cce462e966bf843b623684b8d08ed783cf251b9d7b1ad20c9fabe77594",
+        "protocol": {
+          "acceptance_mode": "empirical",
+          "axis_name": "solver_dt_scale",
+          "confidence": 0.95,
+          "duration_sec": 4.0,
+          "independent_confirmation_master_seed": null,
+          "master_seed": 2026,
+          "max_fall_rate": 0.1,
+          "n_trials": 8,
+          "policy_provenance_requirement": "calibrated_only",
+          "protocol_id": "task10_full_exploratory",
+          "protocol_version": "1.0",
+          "scenario_profile": {
+            "command_bounds": {
+              "vx": [
+                0.15,
+                0.45
+              ],
+              "vy": [
+                0.0,
+                0.0
+              ],
+              "wz": [
+                0.0,
+                0.0
+              ]
+            },
+            "fixed_command": null,
+            "initial_state_strategy": "nominal",
+            "name": "sampled_forward"
+          },
+          "severity": 0.0,
+          "tracking_thresholds": null
+        },
+        "protocol_sha256": "b7e5a4a1ca0b02a2d20718c8b8b0e8cb7f55105458d68f29e7f2e72bc0caa7af",
+        "seed_ledger_sha256": "f3ab5adeac3e491cf9e71bb3c21eb2ea98c59f6ef7e3733dc031c134a98cf133"
+      }
+    },
+    "config": {
+      "acceptance_mode": "empirical",
+      "axes": [
+        "friction_scale",
+        "payload_mass_kg",
+        "push_impulse_mps",
+        "actuator_delay_ms",
+        "obs_noise_scale",
+        "pd_kp_kd_drop",
+        "solver_dt_scale"
+      ],
+      "confidence": 0.95,
+      "duration_sec": 4.0,
+      "factors": [
+        {
+          "factor": "ground_friction",
+          "loo_variant": "loo_no_friction",
+          "primary_axis": "friction_scale"
+        },
+        {
+          "factor": "mass_com",
+          "loo_variant": "loo_no_mass_com",
+          "primary_axis": "payload_mass_kg"
+        },
+        {
+          "factor": "actuator_pd",
+          "loo_variant": "loo_no_actuator_pd",
+          "primary_axis": "pd_kp_kd_drop"
+        },
+        {
+          "factor": "external_push",
+          "loo_variant": "loo_no_push",
+          "primary_axis": "push_impulse_mps"
+        },
+        {
+          "factor": "observation_noise",
+          "loo_variant": "loo_no_obs_noise",
+          "primary_axis": "obs_noise_scale"
+        }
+      ],
+      "include_external_reference": false,
+      "independent_confirmation_master_seed": null,
+      "master_seed": 2026,
+      "max_fall_rate": 0.1,
+      "n_trials": 8,
+      "policy_seeds": [
+        101,
+        202,
+        303
+      ],
+      "preset": "development",
+      "profile_id": "full_exploratory",
+      "scenario_profile": {
+        "command_bounds": {
+          "vx": [
+            0.15,
+            0.45
+          ],
+          "vy": [
+            0.0,
+            0.0
+          ],
+          "wz": [
+            0.0,
+            0.0
+          ]
+        },
+        "fixed_command": null,
+        "initial_state_strategy": "nominal",
+        "name": "sampled_forward"
+      },
+      "schema_version": "1.0",
+      "scope": "full_exploratory_matrix",
+      "search": {
+        "confirmation_master_seed": null,
+        "max_evaluations": 9,
+        "max_iterations": 4,
+        "refine_non_monotonic": false,
+        "screening_points": 5,
+        "tol": 0.05
+      },
+      "tracking_thresholds": null,
+      "variants": [
+        "baseline_none",
+        "full_dr",
+        "loo_no_friction",
+        "loo_no_mass_com",
+        "loo_no_actuator_pd",
+        "loo_no_push",
+        "loo_no_obs_noise"
+      ]
+    },
+    "config_sha256": "c7dd863bdb5ca62713321f7cca2ece21c8e1757e851c12441b880cedd67727d0",
+    "contract_sha256": "2fe8a6e140ab6efdebf140ba567c511527c8dd033801d6ed84ba038ee906d16c",
+    "disturbance_config_sha256": "4a77856fa37b52741126b41bd27c124339cee7a9c2763f119dfdb3121cd2f043",
+    "environment": {
+      "cpu_execution_settings": {
+        "MKL_NUM_THREADS": null,
+        "OMP_NUM_THREADS": null,
+        "OPENBLAS_NUM_THREADS": null,
+        "layout": "sequential_single_process",
+        "onnxruntime_inter_op_threads": 1,
+        "onnxruntime_intra_op_threads": 1,
+        "onnxruntime_provider": "CPUExecutionProvider"
+      },
+      "dependency_versions": {
+        "PyYAML": "6.0.3",
+        "mujoco": "4.0.1",
+        "numpy": "1.26.4",
+        "onnxruntime": "1.31.1",
+        "pydantic": "2.14.4",
+        "scipy": "1.12.0"
+      },
+      "python_implementation": "CPython",
+      "python_version": "3.12.3"
+    },
+    "expected_matrix": {
+      "maximum_episode_workload": 10584,
+      "paired_factor_seed_axis_comparisons": 105,
+      "policy_axis_cells": 147,
+      "screening_episode_workload": 5880,
+      "variant_axis_aggregates": 49
+    },
+    "implementation": {
+      "episode_behavioral_fingerprint": "8a9886a23fb2940e3fdf2c76254bec1e544b1c748f6b77a2514a8f040aba735b",
+      "pipeline_behavioral_fingerprint": "a96456178f3287c8974fcd316b32b9892f0ae5b4bd1a23eaecc57240430f449a"
+    },
+    "manifest_schema_version": "1.0",
+    "model_fingerprint": "4854755ba9c617401adb81a0ad1a23dbb46a8e08769a2c931f566a1d62eb90fb",
+    "policies": {
+      "artifacts": [
+        {
+          "description": "deterministically calibrated controller represented as an MLP and exported to ONNX; not an independently RL-trained mjlab/Isaac Lab policy",
+          "engine_origin": "mjlab_mujoco",
+          "is_reinforcement_learning_policy": false,
+          "is_synthetic": false,
+          "onnx_sha256": "f9f9d20c25f227b635f631083073d6b31c6dc58f970db73e080cd17fcaa521e6",
+          "policy_id": "baseline_none_seed101",
+          "policy_seed": 101,
+          "provenance_class": "fast_calibrated",
+          "sidecar_sha256": "8117612d6016534f0522877c62dbbe5a33491f0930a41b3e2e0e4bd7f0ed17da",
+          "source": "fast_calibrated",
+          "variant_name": "baseline_none"
+        },
+        {
+          "description": "deterministically calibrated controller represented as an MLP and exported to ONNX; not an independently RL-trained mjlab/Isaac Lab policy",
+          "engine_origin": "mjlab_mujoco",
+          "is_reinforcement_learning_policy": false,
+          "is_synthetic": false,
+          "onnx_sha256": "867cd5958a3bd20458b3c5e530c9d7db504072f8d93735b8a92222b6a3813b5e",
+          "policy_id": "baseline_none_seed202",
+          "policy_seed": 202,
+          "provenance_class": "fast_calibrated",
+          "sidecar_sha256": "3ebc46312ae42f61f4d174d571c438c41f9bc9cb323236b2b319a4ed6c69f54a",
+          "source": "fast_calibrated",
+          "variant_name": "baseline_none"
+        },
+        {
+          "description": "deterministically calibrated controller represented as an MLP and exported to ONNX; not an independently RL-trained mjlab/Isaac Lab policy",
+          "engine_origin": "mjlab_mujoco",
+          "is_reinforcement_learning_policy": false,
+          "is_synthetic": false,
+          "onnx_sha256": "acbbb7ffadf95b86fb398bb8ac56d41d6c5d1deae0ecc1471d266140acb6e9e8",
+          "policy_id": "baseline_none_seed303",
+          "policy_seed": 303,
+          "provenance_class": "fast_calibrated",
+          "sidecar_sha256": "fe3d98f6df030bdeee01aaff6bd17ac0e661ad59b82a7b495e3a95962fc852fe",
+          "source": "fast_calibrated",
+          "variant_name": "baseline_none"
+        },
+        {
+          "description": "deterministically calibrated controller represented as an MLP and exported to ONNX; not an independently RL-trained mjlab/Isaac Lab policy",
+          "engine_origin": "mjlab_mujoco",
+          "is_reinforcement_learning_policy": false,
+          "is_synthetic": false,
+          "onnx_sha256": "260a2eb656f7891c9e8ab210fd6c8dff56fbf1c6d4b536cab69ddae8f480f846",
+          "policy_id": "full_dr_seed101",
+          "policy_seed": 101,
+          "provenance_class": "fast_calibrated",
+          "sidecar_sha256": "a28486d34f9a99c8326a8761e4e8bfe3a0ccbe080e32a6e7fb288b63dd840398",
+          "source": "fast_calibrated",
+          "variant_name": "full_dr"
+        },
+        {
+          "description": "deterministically calibrated controller represented as an MLP and exported to ONNX; not an independently RL-trained mjlab/Isaac Lab policy",
+          "engine_origin": "mjlab_mujoco",
+          "is_reinforcement_learning_policy": false,
+          "is_synthetic": false,
+          "onnx_sha256": "509c09b3f40415c398ac32987fa815e8be9cf2231e3a0f15dbea152157e89d1c",
+          "policy_id": "full_dr_seed202",
+          "policy_seed": 202,
+          "provenance_class": "fast_calibrated",
+          "sidecar_sha256": "f19d86909f3280b0a9ce1222a58883016fd5df043553e06563a4e0dd364405f5",
+          "source": "fast_calibrated",
+          "variant_name": "full_dr"
+        },
+        {
+          "description": "deterministically calibrated controller represented as an MLP and exported to ONNX; not an independently RL-trained mjlab/Isaac Lab policy",
+          "engine_origin": "mjlab_mujoco",
+          "is_reinforcement_learning_policy": false,
+          "is_synthetic": false,
+          "onnx_sha256": "fff877a1d9b534d2652ffbfa2affd47a67d3fb6ab2e1f37d4b75d749c92b164c",
+          "policy_id": "full_dr_seed303",
+          "policy_seed": 303,
+          "provenance_class": "fast_calibrated",
+          "sidecar_sha256": "7d5b7c06f9643e0718e7b637594ded4b38020978e9ccd5b2a23761494c148a03",
+          "source": "fast_calibrated",
+          "variant_name": "full_dr"
+        },
+        {
+          "description": "deterministically calibrated controller represented as an MLP and exported to ONNX; not an independently RL-trained mjlab/Isaac Lab policy",
+          "engine_origin": "mjlab_mujoco",
+          "is_reinforcement_learning_policy": false,
+          "is_synthetic": false,
+          "onnx_sha256": "9bee956c3eaa3f8c3c7fad226b93aa245d3d8b06b5125a89a718c15120d688bd",
+          "policy_id": "loo_no_actuator_pd_seed101",
+          "policy_seed": 101,
+          "provenance_class": "fast_calibrated",
+          "sidecar_sha256": "f4cf534fff09ab68cedd5efa2949e230159f26d09e057509c3d0de247b3bed9c",
+          "source": "fast_calibrated",
+          "variant_name": "loo_no_actuator_pd"
+        },
+        {
+          "description": "deterministically calibrated controller represented as an MLP and exported to ONNX; not an independently RL-trained mjlab/Isaac Lab policy",
+          "engine_origin": "mjlab_mujoco",
+          "is_reinforcement_learning_policy": false,
+          "is_synthetic": false,
+          "onnx_sha256": "6c4ccc8248bd4ba0855cf527977bb123cb2267abdf4be3b001ba0eda6444c129",
+          "policy_id": "loo_no_actuator_pd_seed202",
+          "policy_seed": 202,
+          "provenance_class": "fast_calibrated",
+          "sidecar_sha256": "903300eb658a31039f29bad8356849e3ec01234225b3c3ae4a2f8b0c3100a2da",
+          "source": "fast_calibrated",
+          "variant_name": "loo_no_actuator_pd"
+        },
+        {
+          "description": "deterministically calibrated controller represented as an MLP and exported to ONNX; not an independently RL-trained mjlab/Isaac Lab policy",
+          "engine_origin": "mjlab_mujoco",
+          "is_reinforcement_learning_policy": false,
+          "is_synthetic": false,
+          "onnx_sha256": "77298e0bbac68bbf6a32c02f7774f78bc241960bbac7b3aa4fef4a93e379939b",
+          "policy_id": "loo_no_actuator_pd_seed303",
+          "policy_seed": 303,
+          "provenance_class": "fast_calibrated",
+          "sidecar_sha256": "91053d07302f85174a45180ff95fa6f23abb9130b985d112efcfc11e4cf02c99",
+          "source": "fast_calibrated",
+          "variant_name": "loo_no_actuator_pd"
+        },
+        {
+          "description": "deterministically calibrated controller represented as an MLP and exported to ONNX; not an independently RL-trained mjlab/Isaac Lab policy",
+          "engine_origin": "mjlab_mujoco",
+          "is_reinforcement_learning_policy": false,
+          "is_synthetic": false,
+          "onnx_sha256": "461e71513825b8c1fdb276612eceaec128337c7f5efa19c1511bcfd5767e506b",
+          "policy_id": "loo_no_friction_seed101",
+          "policy_seed": 101,
+          "provenance_class": "fast_calibrated",
+          "sidecar_sha256": "e3eb82f60445b24cb93dab6a5ff03d9f02b473ffcec15f2e750dc443acd9195c",
+          "source": "fast_calibrated",
+          "variant_name": "loo_no_friction"
+        },
+        {
+          "description": "deterministically calibrated controller represented as an MLP and exported to ONNX; not an independently RL-trained mjlab/Isaac Lab policy",
+          "engine_origin": "mjlab_mujoco",
+          "is_reinforcement_learning_policy": false,
+          "is_synthetic": false,
+          "onnx_sha256": "06ceffe9ed1ca466db9be2eb0d8c5119f6237d58e2a6ec6d742142c9dcfbc2af",
+          "policy_id": "loo_no_friction_seed202",
+          "policy_seed": 202,
+          "provenance_class": "fast_calibrated",
+          "sidecar_sha256": "db5151acc525b08f22de44e7ae451d00625545ced5452e11f69f84718bab743d",
+          "source": "fast_calibrated",
+          "variant_name": "loo_no_friction"
+        },
+        {
+          "description": "deterministically calibrated controller represented as an MLP and exported to ONNX; not an independently RL-trained mjlab/Isaac Lab policy",
+          "engine_origin": "mjlab_mujoco",
+          "is_reinforcement_learning_policy": false,
+          "is_synthetic": false,
+          "onnx_sha256": "c8f04886eca62a78098a559c09ba6675d5df7809826ae5a243ff1b190abfab6c",
+          "policy_id": "loo_no_friction_seed303",
+          "policy_seed": 303,
+          "provenance_class": "fast_calibrated",
+          "sidecar_sha256": "ca04f383820dd668868e19531bd940a41ef5b669e5dbb6bbf7ef597e3660ecce",
+          "source": "fast_calibrated",
+          "variant_name": "loo_no_friction"
+        },
+        {
+          "description": "deterministically calibrated controller represented as an MLP and exported to ONNX; not an independently RL-trained mjlab/Isaac Lab policy",
+          "engine_origin": "mjlab_mujoco",
+          "is_reinforcement_learning_policy": false,
+          "is_synthetic": false,
+          "onnx_sha256": "db6178e0aec97a909c92ff26728dce13404da9c0a1009a7b7d2fe88cefa83948",
+          "policy_id": "loo_no_mass_com_seed101",
+          "policy_seed": 101,
+          "provenance_class": "fast_calibrated",
+          "sidecar_sha256": "97d650830feac7753f5529cc38e524b8a1273235267d6dec583554ce83cef6a0",
+          "source": "fast_calibrated",
+          "variant_name": "loo_no_mass_com"
+        },
+        {
+          "description": "deterministically calibrated controller represented as an MLP and exported to ONNX; not an independently RL-trained mjlab/Isaac Lab policy",
+          "engine_origin": "mjlab_mujoco",
+          "is_reinforcement_learning_policy": false,
+          "is_synthetic": false,
+          "onnx_sha256": "e6f77fc59b803b843ae1c564abe0dd6b7040d9fd6df485c863d06a5a8bf17cf9",
+          "policy_id": "loo_no_mass_com_seed202",
+          "policy_seed": 202,
+          "provenance_class": "fast_calibrated",
+          "sidecar_sha256": "de6684ffd83ec7cb751d15010c95f0701e3da03f8729b0a6e0fd3b058f33dbaa",
+          "source": "fast_calibrated",
+          "variant_name": "loo_no_mass_com"
+        },
+        {
+          "description": "deterministically calibrated controller represented as an MLP and exported to ONNX; not an independently RL-trained mjlab/Isaac Lab policy",
+          "engine_origin": "mjlab_mujoco",
+          "is_reinforcement_learning_policy": false,
+          "is_synthetic": false,
+          "onnx_sha256": "ab127538cca8a31c4a453795b4b3222595fc56241536fd8ee4d66dfbf55ea4be",
+          "policy_id": "loo_no_mass_com_seed303",
+          "policy_seed": 303,
+          "provenance_class": "fast_calibrated",
+          "sidecar_sha256": "2f4b3b9ac2e951fa9dfb3dd4a9c67ef817dc25a66871641115af9a548d3c5c97",
+          "source": "fast_calibrated",
+          "variant_name": "loo_no_mass_com"
+        },
+        {
+          "description": "deterministically calibrated controller represented as an MLP and exported to ONNX; not an independently RL-trained mjlab/Isaac Lab policy",
+          "engine_origin": "mjlab_mujoco",
+          "is_reinforcement_learning_policy": false,
+          "is_synthetic": false,
+          "onnx_sha256": "1b1c78bb8eaba9737c6782959cb431dee2ae940445e0f2cd5c1c3c2a927a4a94",
+          "policy_id": "loo_no_obs_noise_seed101",
+          "policy_seed": 101,
+          "provenance_class": "fast_calibrated",
+          "sidecar_sha256": "24518312dde6584d9e79c2099c063081b455d7cabbde32c9d5f7cf4bfc206e0d",
+          "source": "fast_calibrated",
+          "variant_name": "loo_no_obs_noise"
+        },
+        {
+          "description": "deterministically calibrated controller represented as an MLP and exported to ONNX; not an independently RL-trained mjlab/Isaac Lab policy",
+          "engine_origin": "mjlab_mujoco",
+          "is_reinforcement_learning_policy": false,
+          "is_synthetic": false,
+          "onnx_sha256": "146b132ee7f6cbc42eb8baaffde1540947370f4d46a52b34a9af8c3c1d241b6f",
+          "policy_id": "loo_no_obs_noise_seed202",
+          "policy_seed": 202,
+          "provenance_class": "fast_calibrated",
+          "sidecar_sha256": "56fdff0a078ef653a66f99bae620db162caf93a86e1977a2a275c76eb783f84f",
+          "source": "fast_calibrated",
+          "variant_name": "loo_no_obs_noise"
+        },
+        {
+          "description": "deterministically calibrated controller represented as an MLP and exported to ONNX; not an independently RL-trained mjlab/Isaac Lab policy",
+          "engine_origin": "mjlab_mujoco",
+          "is_reinforcement_learning_policy": false,
+          "is_synthetic": false,
+          "onnx_sha256": "92729757af9fa6145d6c965f32d4916918f107247f29518232350d27e2c13dd8",
+          "policy_id": "loo_no_obs_noise_seed303",
+          "policy_seed": 303,
+          "provenance_class": "fast_calibrated",
+          "sidecar_sha256": "d03a4291adfac82fcf6b16a6ea9890dedf4fc66ef5b41a64c7edf434fb613db9",
+          "source": "fast_calibrated",
+          "variant_name": "loo_no_obs_noise"
+        },
+        {
+          "description": "deterministically calibrated controller represented as an MLP and exported to ONNX; not an independently RL-trained mjlab/Isaac Lab policy",
+          "engine_origin": "mjlab_mujoco",
+          "is_reinforcement_learning_policy": false,
+          "is_synthetic": false,
+          "onnx_sha256": "ba12a53e8122ea931ee90ee840ee7a716b35a3f486d03a5853c697a99fb7d2b9",
+          "policy_id": "loo_no_push_seed101",
+          "policy_seed": 101,
+          "provenance_class": "fast_calibrated",
+          "sidecar_sha256": "0bbcdeeabea8113ba62bf65360df909d37ebd82ee2fb2e7c5f3715859bb1bbce",
+          "source": "fast_calibrated",
+          "variant_name": "loo_no_push"
+        },
+        {
+          "description": "deterministically calibrated controller represented as an MLP and exported to ONNX; not an independently RL-trained mjlab/Isaac Lab policy",
+          "engine_origin": "mjlab_mujoco",
+          "is_reinforcement_learning_policy": false,
+          "is_synthetic": false,
+          "onnx_sha256": "1af7e9f9a5df91bc93bef6eb94611ae5d63003a8277a5935e93c6e348b7e3612",
+          "policy_id": "loo_no_push_seed202",
+          "policy_seed": 202,
+          "provenance_class": "fast_calibrated",
+          "sidecar_sha256": "2c37a2fa01aa668406dd38244ff4376ade3e94c79284b48b53bf2141dc3af88e",
+          "source": "fast_calibrated",
+          "variant_name": "loo_no_push"
+        },
+        {
+          "description": "deterministically calibrated controller represented as an MLP and exported to ONNX; not an independently RL-trained mjlab/Isaac Lab policy",
+          "engine_origin": "mjlab_mujoco",
+          "is_reinforcement_learning_policy": false,
+          "is_synthetic": false,
+          "onnx_sha256": "6c7d5e491e23742c1c76cdc0836cb1de2a8d644fed553f8e6d5caa08e7fd2a0c",
+          "policy_id": "loo_no_push_seed303",
+          "policy_seed": 303,
+          "provenance_class": "fast_calibrated",
+          "sidecar_sha256": "6f3a4804c2f0510850c93a249149b533c3204b60da4b9a6ea005815778d0f403",
+          "source": "fast_calibrated",
+          "variant_name": "loo_no_push"
+        }
+      ],
+      "genuine_reference_status": "blocked_no_compatible_artifact",
+      "groups": {
+        "calibrated_family": {
+          "is_reinforcement_learning_policy": false,
+          "policy_count": 21,
+          "policy_seeds": [
+            101,
+            202,
+            303
+          ],
+          "provenance_class": "fast_calibrated",
+          "status": "available",
+          "variants": [
+            "baseline_none",
+            "full_dr",
+            "loo_no_actuator_pd",
+            "loo_no_friction",
+            "loo_no_mass_com",
+            "loo_no_obs_noise",
+            "loo_no_push"
+          ]
+        },
+        "external_reference": {
+          "candidates_audited": 7,
+          "candidates_compatible": 0,
+          "excluded_from_calibrated_loo_attribution": true,
+          "execution_enabled": false,
+          "local_registry_present": false,
+          "morphology_note": "The strongest 23-DoF candidate uses waist yaw + wrist roll; the target uses waist yaw/roll/pitch and no wrists. Only 21 of 23 joint names match.",
+          "status": "blocked_no_compatible_artifact",
+          "synthetic_fixtures": "excluded_by_default"
+        },
+        "synthetic_fixture": {
+          "reason": "synthetic fixtures are software evidence, not policies",
+          "status": "excluded_by_default"
+        },
+        "unavailable_reference": {
+          "candidate_count": 7,
+          "reason": "no compatible genuine artifact is available",
+          "status": "not_executable"
+        }
+      },
+      "policy_count": 21,
+      "policy_seeds": [
+        101,
+        202,
+        303
+      ],
+      "reference_registry_sha256": "9edd514dd141002719890ee75b9401d8f2a01e59dc124c9c5698688b762f32ae",
+      "variants": [
+        "baseline_none",
+        "full_dr",
+        "loo_no_actuator_pd",
+        "loo_no_friction",
+        "loo_no_mass_com",
+        "loo_no_obs_noise",
+        "loo_no_push"
+      ]
+    },
+    "profile_id": "full_exploratory",
+    "scope": "full_exploratory_matrix",
+    "search": {
+      "confirmation_master_seed": null,
+      "max_evaluations": 9,
+      "max_iterations": 4,
+      "refine_non_monotonic": false,
+      "screening_points": 5,
+      "tol": 0.05
+    },
+    "seed_ledger_digests": {
+      "actuator_delay_ms": "ff8a38a14d8558601e9a7347853f5097f7d81a236230f08262ec11dc6caf74ae",
+      "friction_scale": "aa06e2fc5023eda848d6679c5d7bc73f4f06b8ab2c465ef87f5585079c824b13",
+      "obs_noise_scale": "1e36c20a90b170d789063604b983890d6cee509801d90bba2ee622ee9341ecca",
+      "payload_mass_kg": "c6cfeea5063ffc600f5b766517068abdad884abe90d3046c1b1573405a511844",
+      "pd_kp_kd_drop": "bc4a1be33509408a7b2a076258c77812eb2681b364121602aec3b6dd48f28107",
+      "push_impulse_mps": "7b4b22a993ee1d00f9bf24524a46f89d682331c28d2e1fb8215a0ac84e189a80",
+      "solver_dt_scale": "f3ab5adeac3e491cf9e71bb3c21eb2ea98c59f6ef7e3733dc031c134a98cf133"
+    },
+    "tracking_thresholds": null
+  }
+}

@@ -131,7 +131,7 @@ class MujocoSimNode(Node):
         self._last_disturbance_revision = 0
         if self.injector is not None and self.enable_timer:
             self._disturbance_state_timer = self.create_timer(
-                1.0, self.publish_disturbance_state
+                1.0, self._on_disturbance_state_timer
             )
 
         self.get_logger().info(
@@ -146,11 +146,32 @@ class MujocoSimNode(Node):
         """Return a copy of the latest raw 23-D command."""
         return self._command.copy()
 
+    def _ros_context_is_active(self) -> bool:
+        return bool(rclpy.ok() and self.context.ok())
+
     def _on_timer(self) -> None:
+        # SIGINT may invalidate the rclpy context while a timer callback is
+        # already queued. Do not step/publish against a dead context.
+        if not self._ros_context_is_active():
+            return
         try:
             self.step_once()
         except Exception as exc:  # keep the graph alive; surface the failure
+            if not self._ros_context_is_active():
+                return
             self.get_logger().error(f"simulation step failed: {exc}")
+
+    def _on_disturbance_state_timer(self) -> None:
+        if not self._ros_context_is_active():
+            return
+        try:
+            self.publish_disturbance_state()
+        except Exception as exc:
+            if not self._ros_context_is_active():
+                return
+            self.get_logger().error(
+                f"disturbance telemetry publish failed: {exc}"
+            )
 
     def step_once(self) -> G1SimState:
         """Advance one 50 Hz control interval and publish the new state."""

@@ -108,7 +108,7 @@ class DisturbanceInjectorNode(Node):
 
         self._timer = None
         if self.enable_timer:
-            self._timer = self.create_timer(1.0, self._publish_active)
+            self._timer = self.create_timer(1.0, self._on_active_timer)
 
         self.get_logger().info(
             "disturbance_injector_node ready: "
@@ -213,6 +213,21 @@ class DisturbanceInjectorNode(Node):
         if self._target == "policy":
             return self._policy_state
         return None
+
+    def _ros_context_is_active(self) -> bool:
+        return bool(rclpy.ok() and self.context.ok())
+
+    def _on_active_timer(self) -> None:
+        if not self._ros_context_is_active():
+            return
+        try:
+            self._publish_active()
+        except Exception as exc:
+            if not self._ros_context_is_active():
+                return
+            self.get_logger().error(
+                f"active disturbance telemetry publish failed: {exc}"
+            )
 
     def _publish_active(self) -> None:
         physics = self._physics_state

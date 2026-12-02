@@ -32,6 +32,7 @@ setup(
     ],
     install_requires=[
         "mujoco>=3.2",
+        "matplotlib>=3.8",
         "numpy",
         "onnx==1.17.0",
         "onnxruntime>=1.18",
@@ -55,6 +56,7 @@ setup(
             "g1_verify_parity = g1_sim2sim.parity.golden_trace:main",
             "g1_disturbance_smoke = g1_sim2sim.disturbances.smoke_eval:main",
             "g1_benchmark = g1_sim2sim.benchmark.cli:main",
+            "g1_run_benchmark = g1_sim2sim.benchmark.ablation_cli:main",
             "g1_reference = g1_sim2sim.adapters.cli:main",
         ],
     },

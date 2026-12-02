@@ -1,0 +1,47 @@
+{
+  "ledgers": [
+    {
+      "axis_name": "friction_scale",
+      "ledger_sha256": "aa06e2fc5023eda848d6679c5d7bc73f4f06b8ab2c465ef87f5585079c824b13",
+      "n_trials": 8,
+      "path": "friction_scale.json"
+    },
+    {
+      "axis_name": "payload_mass_kg",
+      "ledger_sha256": "c6cfeea5063ffc600f5b766517068abdad884abe90d3046c1b1573405a511844",
+      "n_trials": 8,
+      "path": "payload_mass_kg.json"
+    },
+    {
+      "axis_name": "push_impulse_mps",
+      "ledger_sha256": "7b4b22a993ee1d00f9bf24524a46f89d682331c28d2e1fb8215a0ac84e189a80",
+      "n_trials": 8,
+      "path": "push_impulse_mps.json"
+    },
+    {
+      "axis_name": "actuator_delay_ms",
+      "ledger_sha256": "ff8a38a14d8558601e9a7347853f5097f7d81a236230f08262ec11dc6caf74ae",
+      "n_trials": 8,
+      "path": "actuator_delay_ms.json"
+    },
+    {
+      "axis_name": "obs_noise_scale",
+      "ledger_sha256": "1e36c20a90b170d789063604b983890d6cee509801d90bba2ee622ee9341ecca",
+      "n_trials": 8,
+      "path": "obs_noise_scale.json"
+    },
+    {
+      "axis_name": "pd_kp_kd_drop",
+      "ledger_sha256": "bc4a1be33509408a7b2a076258c77812eb2681b364121602aec3b6dd48f28107",
+      "n_trials": 8,
+      "path": "pd_kp_kd_drop.json"
+    },
+    {
+      "axis_name": "solver_dt_scale",
+      "ledger_sha256": "f3ab5adeac3e491cf9e71bb3c21eb2ea98c59f6ef7e3733dc031c134a98cf133",
+      "n_trials": 8,
+      "path": "solver_dt_scale.json"
+    }
+  ],
+  "run_id": "g1-task10-full_exploratory-d40ed8a8d862"
+}

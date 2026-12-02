@@ -1,4 +1,4 @@
-# Statistical Benchmark Usage (Task 8)
+# Statistical Benchmark Usage (Tasks 8–10)
 
 This guide covers the deterministic Python lockstep statistical engine. ROS 2
 live execution remains a demonstration/integration interface and is not used for
@@ -121,6 +121,155 @@ candidates use waist yaw + wrist roll, while the target uses waist yaw/roll/pitc
 and no wrists. Genuine external-policy scientific validation remains blocked;
 the adapter infrastructure, synthetic fixture integration, cache identity,
 statistical engine, and ROS 2 path are complete.
+
+## Task 10 full-matrix orchestration
+
+`g1_run_benchmark` runs the calibrated-family matrix, checkpoints every cell,
+and generates tables, figures, and a Markdown report. It is a composition layer
+over `evaluate_policy_batch` and `find_robustness_radius`; it is not a second
+statistical engine. Quantitative evaluation remains deterministic lockstep.
+
+### Profiles
+
+| Profile | Variants | Seeds | Axes | Trials | Horizon | Acceptance | Search |
+| --- | --- | --- | --- | ---: | ---: | --- | --- |
+| `quick` | 3 | 101 | push, friction | 2 | 4 s | empirical | 3 grid, tol 0.10, ≤4 evals |
+| `full_exploratory` | 7 | 101/202/303 | 7 | 8 | 4 s | empirical | 5 grid, tol 0.05, ≤9 evals |
+| `full_statistical` | 7 | 101/202/303 | 7 | 64 | 10 s | Wilson upper | 7 grid, tol 0.02, ≤15 evals |
+
+The quick profile is a **partial integration run**. The exploratory profile is
+the primary Task 10 experiment. The statistical profile is available for future
+execution; Task 10 does not run it automatically. Do not substitute exploratory
+results for statistical results.
+
+### Commands
+
+```bash
+# Validate and estimate without simulation
+ros2 run g1_sim2sim g1_run_benchmark plan --profile full_exploratory \
+  --cache-dir results/cache/task10 --output-dir results
+
+# Execute/resume the primary exploratory matrix
+ros2 run g1_sim2sim g1_run_benchmark run --profile full_exploratory \
+  --cache-dir results/cache/task10 --output-dir results \
+  --max-wall-time-sec 5400
+
+ros2 run g1_sim2sim g1_run_benchmark run --profile full_exploratory \
+  --cache-dir results/cache/task10 --output-dir results \
+  --resume --max-wall-time-sec 5400
+
+# Inspect, verify, and regenerate without simulation
+ros2 run g1_sim2sim g1_run_benchmark status --run-dir results/runs/<run_id>
+ros2 run g1_sim2sim g1_run_benchmark verify --run-dir results/runs/<run_id>
+ros2 run g1_sim2sim g1_run_benchmark report --run-dir results/runs/<run_id>
+
+# Quick integration run
+ros2 run g1_sim2sim g1_run_benchmark run --profile quick \
+  --cache-dir /tmp/opencode/g1_task10_quick/cache \
+  --output-dir /tmp/opencode/g1_task10_quick/results
+```
+
+All scientific overrides are validated. Examples: `--variants`, `--policy-seeds`,
+`--axes`, `--n-trials`, `--duration`, `--master-seed`, `--scenario-profile`,
+`--max-fall-rate`, `--acceptance-mode`, `--confidence`, `--screening-points`,
+`--tol`, `--max-iter`, `--max-evaluations`. Unknown, duplicate, or inconsistent
+values fail with exit code 2.
+
+### Budgets and resume
+
+Per-invocation limits:
+
+```bash
+--max-new-episodes N
+--max-cells N
+--max-wall-time-sec SEC
+```
+
+Budgets are checked before a new batch/cell. A budget can overrun by at most the
+in-flight batch. Completed cells are atomic. A partial cell retains a
+`.partial.json` record but is never counted as completed. Exit code 4 means a
+valid but incomplete run. Resume with `--resume` and the same profile; a changed
+scientific identity is rejected rather than silently reusing a checkpoint.
+
+The cache is sequential-writer only. Do not point multiple workers at one cache
+directory. Episode identity includes the policy ONNX/sidecar hashes, contract,
+model and disturbance fingerprints, behavioral implementation fingerprint,
+protocol/scenario/severity/duration, command, and episode/disturbance seeds.
+Task 9 changed the behavioral fingerprint, so pre-Task-9 cache records are not
+silently reused. Changing docs, figures, or report code does not change physical
+episode identity; changing relevant behavioral source files does.
+
+### Outputs and interpretation
+
+Stable bundle paths:
+
+```text
+results/tables/robustness_radius_matrix.csv
+results/tables/robustness_radius_aggregated.csv
+results/tables/paired_sensitivity.csv
+results/tables/dr_ablation_ranking.csv
+results/tables/severity_response.csv
+results/tables/nominal_performance.csv
+results/tables/external_reference_status.csv
+results/tables/run_summary.json
+results/figures/fig1_loo_heatmap.png ... fig6_radius_status_coverage.png
+results/reports/ABLATION_REPORT.md
+results/manifests/run_manifest.json
+results/manifests/artifact_hashes.json
+```
+
+Raw radii retain physical units; cross-axis aggregation uses configured
+normalized bounds. Censored, non-monotonic, indeterminate, nominal-failing,
+invalid, and not-evaluated cells remain distinct. Missing values are empty CSV
+fields with explicit status columns, never numeric zero.
+
+`dr_ablation_ranking.csv` is a **descriptive calibrated-controller operational
+ordering**, not causal DR attribution. Negative paired differences are kept.
+Differences within the search tolerance are resolution-limited ties. Complete
+cross-axis scores require all seven axes and matched seeds; incomplete coverage
+is unrankable rather than renormalized.
+
+### Plot interpretation
+
+- `fig1_loo_heatmap.png`: mean normalized operational score. `*` marks an
+  upper-bound-censored cell; `n/a` is unavailable; partial seed coverage is
+  annotated as `(defined/expected)`.
+- `fig2_dr_marginal_ranking.png`: signed paired differences. Positive means the
+  full-DR-labelled configuration had a larger reported score. Error bars are
+  descriptive seed variation, not confidence intervals. `cross n/a` means
+  complete seven-axis coverage was unavailable.
+- `fig3_survival_curves_with_wilson_ci.png`: fall rate over the planned common
+  screening grid for a representative seed. Pointwise Wilson intervals appear
+  only where statistically applicable; they are not simultaneous bands.
+- `fig4_nominal_tracking.png`: commanded versus achieved forward velocity and
+  nominal forward RMSE. This exposes weak locomotion tracking rather than
+  hiding it.
+- `fig5_observation_noise_tracking.png`: survival and yaw RMSE are separate
+  panels because fall rate and angular tracking answer different questions.
+- `fig6_radius_status_coverage.png`: explicit converged/censored/non-monotonic/
+  nominal-failed/invalid/not-evaluated coverage.
+
+Every plotted value is traceable to a generated CSV/JSON table; no pilot value
+is hardcoded into the Task 10 figures.
+
+### Expected compute
+
+For 8 trials, 4 s, 5 screening points and up to 9 evaluations, the configured
+maximum is `21 × 7 × 9 × 8 = 10,584` episodes; the screening-only workload is
+`21 × 7 × 5 × 8 = 5,880`. The completed Task 10 exploratory run executed 7,392
+episodes in 2,405 s (about 3.1 episodes/s including setup/reporting) on the
+current CPU host. These are measurements/estimates, not promises. The
+64-trial/10 s statistical matrix is much larger and remains a future run.
+
+### Statistical assumptions
+
+- Eight-trial empirical acceptance is exploratory. At a 10% threshold any
+  observed fall fails the empirical batch criterion.
+- Pointwise Wilson intervals are not simultaneous over the search.
+- Finite severity grids cannot prove absence of unobserved failure pockets.
+- Censored scores are bounded-domain operational scores, not exact limits.
+- Calibration seeds are not independent RL-training replicates.
+- No causal or statistical-significance factor ranking is produced.
 
 ## Build
 

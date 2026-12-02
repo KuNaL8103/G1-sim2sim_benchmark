@@ -1,0 +1,33 @@
+{
+  "artifact_integrity": {
+    "preflight_files_checked": 60,
+    "status": "unchanged"
+  },
+  "golden_trace_parity": {
+    "atol": 1e-05,
+    "closed_loop_max_abs_error": 2.146e-06,
+    "teacher_action_max_abs_error": 1.192e-06,
+    "teacher_obs_max_abs_error": 0.0,
+    "variants_passed": 7
+  },
+  "quick_integration": {
+    "cold_internal_sec": 18.27,
+    "cold_simulator_episodes": 42,
+    "cold_wall_sec": 19.997,
+    "warm_internal_sec": 3.32,
+    "warm_new_simulator_episodes": 0,
+    "warm_wall_sec": 6.29
+  },
+  "regression_runtime_sec": 139.99,
+  "regression_test_count": 94,
+  "ros2_live_smoke": {
+    "clean_exit_nodes": 3,
+    "disturbance_status": "applied",
+    "joint_cmd_dim": 23,
+    "joint_state_names": 23,
+    "policy_obs_dim": 78,
+    "publisher_context_errors": 0,
+    "reset_services": "success",
+    "status": "passed"
+  }
+}

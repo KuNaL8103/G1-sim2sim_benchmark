@@ -1,0 +1,110 @@
+{
+  "artifact_count": 26,
+  "artifacts": {
+    "figures/fig1_loo_heatmap.png": {
+      "sha256": "437aa74d689b8a7a68cea1c37f28261d04c0fb360a3aab185f319a7340942e25",
+      "size_bytes": 224203
+    },
+    "figures/fig2_dr_marginal_ranking.png": {
+      "sha256": "336ce657ac37175e53dd6a9b95ceafefb3781a41a4454ce80a772feff0059113",
+      "size_bytes": 136114
+    },
+    "figures/fig3_survival_curves_with_wilson_ci.png": {
+      "sha256": "682d343d1f34e57a5172fa811b883264ee3d320b8478abe082fae212dccab971",
+      "size_bytes": 260552
+    },
+    "figures/fig4_nominal_tracking.png": {
+      "sha256": "d47652c2940a2c5021da6f01e2f4d7db465ec711b12f52c7e431f874edf4758c",
+      "size_bytes": 202657
+    },
+    "figures/fig5_observation_noise_tracking.png": {
+      "sha256": "8b7652ab0c099b781081ee77eb318d12e56ed0c78531bc097272fb06257ac545",
+      "size_bytes": 179832
+    },
+    "figures/fig6_radius_status_coverage.png": {
+      "sha256": "3de96de3b9a774c6213110029cba61779b2ec6eb98ec3a28c6415ad773457719",
+      "size_bytes": 66783
+    },
+    "ledgers/actuator_delay_ms.json": {
+      "sha256": "e58cc458e47ca46d7bc6688df2d66a97c84d154e8406200e6810f37104bdca35",
+      "size_bytes": 7874
+    },
+    "ledgers/friction_scale.json": {
+      "sha256": "fc75b7d5aeb7adb1c4c50904776abc025aa5c6b62d5b75dabe97bc7faed449c5",
+      "size_bytes": 7824
+    },
+    "ledgers/index.json": {
+      "sha256": "4385a1842a91c4c2ff79a73c13ddbbc14f9d50acbca0cb2a5c3f31d3ff89e741",
+      "size_bytes": 1477
+    },
+    "ledgers/obs_noise_scale.json": {
+      "sha256": "ec9ed92415d08790d6f7986acb90c6546e2c54d8053edfaff37ab4fe6d3c9d5a",
+      "size_bytes": 7834
+    },
+    "ledgers/payload_mass_kg.json": {
+      "sha256": "e461bd326147b9d22e46f78e8f18f390279bf2db72540942340355c92d174716",
+      "size_bytes": 7840
+    },
+    "ledgers/pd_kp_kd_drop.json": {
+      "sha256": "9e889cbdfefbfadf026a8781bc50dc33c33213429e958de7cd1e5490f59d47a6",
+      "size_bytes": 7806
+    },
+    "ledgers/push_impulse_mps.json": {
+      "sha256": "a32bd35eb561e48e22c94d2009c77414936223523f93e78cc35fa45655db9a61",
+      "size_bytes": 7850
+    },
+    "ledgers/solver_dt_scale.json": {
+      "sha256": "11794c4ef1c1157b265fdb5ff7c5416b4998b4bb2a91c1ac2c8b8f03683bfd61",
+      "size_bytes": 7842
+    },
+    "manifests/run_manifest.json": {
+      "sha256": "7200dfabfcf0181e35639fb990a190ebb8b07432d6156d8410a99e1c1077f959",
+      "size_bytes": 35505
+    },
+    "reports/ABLATION_REPORT.md": {
+      "sha256": "1078d5ae9a30044179651807753c9bd1f84992cdd174d8c8112548facb6f9e33",
+      "size_bytes": 29028
+    },
+    "reports/report_status.json": {
+      "sha256": "f11cac7b28d621e9c417fa6819006fb0792ffc90cc45e15f33f9d71ffe090725",
+      "size_bytes": 243
+    },
+    "tables/dr_ablation_ranking.csv": {
+      "sha256": "7f18f5c27bfd0def6099c0eadf394a8a8053fe8da1a3ebc7fe2d3dbbe90f00e1",
+      "size_bytes": 2244
+    },
+    "tables/external_reference_status.csv": {
+      "sha256": "6cd82578d95e39121191cc8b44bb1fc4d9518d93853396041607e2917d169ae3",
+      "size_bytes": 5089
+    },
+    "tables/full_dr_vs_baseline.csv": {
+      "sha256": "135fa2b0bc4a1a3a71563f92611a5c8d9106076ffbcc9ad0b1ed1c2467979e2a",
+      "size_bytes": 1121
+    },
+    "tables/nominal_performance.csv": {
+      "sha256": "c9b4379c0754938457b3d460fbb00f2acd9763eb6457e2b5d8f69842d8e491ae",
+      "size_bytes": 7295
+    },
+    "tables/paired_sensitivity.csv": {
+      "sha256": "0d3471cb4754b7514a32f2b2ba95f4fee1ca029b4040ef841330cca102075285",
+      "size_bytes": 31178
+    },
+    "tables/robustness_radius_aggregated.csv": {
+      "sha256": "aa62b620b13725f101d8071f0d69f00dfe1366af23ef8c16d6273d541396bcbd",
+      "size_bytes": 19165
+    },
+    "tables/robustness_radius_matrix.csv": {
+      "sha256": "01c49e95c2bcbe807d75dc7c3f7076933c4b95c49d22bb616e0fca2f1d8bd398",
+      "size_bytes": 238375
+    },
+    "tables/run_summary.json": {
+      "sha256": "ca0225ea25e7a998e04e4327db0db9ca1c8cc1ae6ee1dba1358389691a7046e2",
+      "size_bytes": 10726
+    },
+    "tables/severity_response.csv": {
+      "sha256": "91b479932be58f75252db175e1affaf4441ae156cf04e0609cb2018ec87f8eb6",
+      "size_bytes": 1031495
+    }
+  },
+  "schema_version": "1.0"
+}

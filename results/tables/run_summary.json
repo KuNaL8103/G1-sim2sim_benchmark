@@ -1,0 +1,239 @@
+{
+  "aggregated_variant_axis_cells": 49,
+  "artifacts": {
+    "figures": [
+      "results/runs/g1-task10-full_exploratory-d40ed8a8d862/figures/fig1_loo_heatmap.png",
+      "results/runs/g1-task10-full_exploratory-d40ed8a8d862/figures/fig2_dr_marginal_ranking.png",
+      "results/runs/g1-task10-full_exploratory-d40ed8a8d862/figures/fig3_survival_curves_with_wilson_ci.png",
+      "results/runs/g1-task10-full_exploratory-d40ed8a8d862/figures/fig4_nominal_tracking.png",
+      "results/runs/g1-task10-full_exploratory-d40ed8a8d862/figures/fig5_observation_noise_tracking.png",
+      "results/runs/g1-task10-full_exploratory-d40ed8a8d862/figures/fig6_radius_status_coverage.png"
+    ],
+    "ledgers": [
+      "results/runs/g1-task10-full_exploratory-d40ed8a8d862/ledgers/friction_scale.json",
+      "results/runs/g1-task10-full_exploratory-d40ed8a8d862/ledgers/payload_mass_kg.json",
+      "results/runs/g1-task10-full_exploratory-d40ed8a8d862/ledgers/push_impulse_mps.json",
+      "results/runs/g1-task10-full_exploratory-d40ed8a8d862/ledgers/actuator_delay_ms.json",
+      "results/runs/g1-task10-full_exploratory-d40ed8a8d862/ledgers/obs_noise_scale.json",
+      "results/runs/g1-task10-full_exploratory-d40ed8a8d862/ledgers/pd_kp_kd_drop.json",
+      "results/runs/g1-task10-full_exploratory-d40ed8a8d862/ledgers/solver_dt_scale.json"
+    ],
+    "manifests": [
+      "results/runs/g1-task10-full_exploratory-d40ed8a8d862/manifests/run_manifest.json",
+      "results/runs/g1-task10-full_exploratory-d40ed8a8d862/manifests/artifact_hashes.json"
+    ],
+    "report": "results/runs/g1-task10-full_exploratory-d40ed8a8d862/reports/ABLATION_REPORT.md",
+    "tables": [
+      "results/runs/g1-task10-full_exploratory-d40ed8a8d862/tables/robustness_radius_matrix.csv",
+      "results/runs/g1-task10-full_exploratory-d40ed8a8d862/tables/robustness_radius_aggregated.csv",
+      "results/runs/g1-task10-full_exploratory-d40ed8a8d862/tables/paired_sensitivity.csv",
+      "results/runs/g1-task10-full_exploratory-d40ed8a8d862/tables/dr_ablation_ranking.csv",
+      "results/runs/g1-task10-full_exploratory-d40ed8a8d862/tables/severity_response.csv",
+      "results/runs/g1-task10-full_exploratory-d40ed8a8d862/tables/nominal_performance.csv",
+      "results/runs/g1-task10-full_exploratory-d40ed8a8d862/tables/external_reference_status.csv",
+      "results/runs/g1-task10-full_exploratory-d40ed8a8d862/tables/full_dr_vs_baseline.csv"
+    ]
+  },
+  "baseline_comparison": {
+    "censored_pairs": 12,
+    "comparison": "full_dr_vs_baseline_none",
+    "content_label": "descriptive full_dr vs baseline_none comparison",
+    "mean_complete_seven_axis_score": 0.008928571428571428,
+    "mean_paired_difference": 0.008928571428571428,
+    "median_paired_difference": 0.0,
+    "n_complete_seed_scores": 3,
+    "n_expected_pairs": 21,
+    "n_expected_seed_scores": 3,
+    "n_valid_pairs": 21,
+    "note": "This is not one of the five LOO factor contrasts and does not assert that full_dr must outperform baseline_none.",
+    "std_descriptive": 0.014117310982894551
+  },
+  "budget_exhausted_cells": 0,
+  "cache": {
+    "hits": 1160,
+    "misses": 7288,
+    "simulator_episodes_executed": 7288,
+    "total_simulator_episodes_in_run": 7392
+  },
+  "censored_cells": 84,
+  "computed_paired_comparisons": 105,
+  "evaluated_policy_axis_cells": 147,
+  "execution": {
+    "budget_limited": false,
+    "budget_stop_reason": null,
+    "cache_hits_this_invocation": 0,
+    "cache_misses_this_invocation": 0,
+    "cells_completed_this_invocation": 145,
+    "invocation_count": 3,
+    "replay_invocation": true,
+    "runtime_sec": 2400.712005751,
+    "simulator_episodes_executed_this_invocation": 0
+  },
+  "external_reference_status": {
+    "candidates_audited": 7,
+    "cross_engine_claim_supported": false,
+    "genuine_reference_status": "blocked_no_compatible_artifact",
+    "strongest_candidate": {
+      "artifact_available": false,
+      "artifact_path": "deploy/robots/g1_23dof/config/policy/velocity/v0/exported/policy.onnx",
+      "artifact_sha256": "4a6789ac4742c8ae3467422f3f6c9a0bb9e19be6f2a425c65a98e27f6ba8ccc3",
+      "artifact_sha256_recorded": "4a6789ac4742c8ae3467422f3f6c9a0bb9e19be6f2a425c65a98e27f6ba8ccc3",
+      "blocker_reason": "The source 23-DoF roster has waist_yaw_joint plus left/right wrist_roll_joint and no waist_roll/waist_pitch joints. | The target 23-DoF contract has waist_yaw/waist_roll/waist_pitch and no wrist joints. Only 21 of 23 joints share names. | Truncating or remapping the four unmatched joints would invent target behavior and is rejected. | Source PD gains also differ from the target profile (for example waist_yaw 200 vs 100, ankles 40 vs 300).",
+      "candidate_id": "unitree_rl_lab_g1_23dof_velocity_v0",
+      "compatibility_status": "requires_robot_model_change",
+      "evaluation_available": false,
+      "joint_compatibility": "21_of_23_names_match",
+      "morphology_compatibility": "requires_robot_model_change",
+      "provenance_status": "documented_external_provenance",
+      "robot_model": "unitree_g1_23dof_rev_1_0 (waist_yaw + wrist_roll variant)",
+      "source_action_dim": 23,
+      "source_observation_dim": 390,
+      "source_revision": "f6937d0c8276d5070d9f93da2be0cfa6d2929d87",
+      "source_url": "https://github.com/chenlockyer/unitree_rl_lab_g1_23dof",
+      "supported_axes": "",
+      "synthetic_fixture": false,
+      "training_backend": "physx",
+      "training_framework": "isaac_lab",
+      "upstream_artifact_recorded": true
+    },
+    "synthetic_fixtures_included": false
+  },
+  "factor_ranking": [
+    {
+      "cross_axis_rank": 1,
+      "descriptive_rank": 1,
+      "factor": "ground_friction",
+      "interpretation_status": "resolution_limited_tie",
+      "mean_cross_axis_paired_difference": 0.004464285714285714,
+      "mean_on_axis_paired_difference": 0.0,
+      "on_axis_rank": 1,
+      "ranking_basis": "complete_seven_axis"
+    },
+    {
+      "cross_axis_rank": 1,
+      "descriptive_rank": 1,
+      "factor": "mass_com",
+      "interpretation_status": "resolution_limited_tie",
+      "mean_cross_axis_paired_difference": 0.0,
+      "mean_on_axis_paired_difference": 0.0,
+      "on_axis_rank": 1,
+      "ranking_basis": "complete_seven_axis"
+    },
+    {
+      "cross_axis_rank": 1,
+      "descriptive_rank": 1,
+      "factor": "actuator_pd",
+      "interpretation_status": "resolution_limited_tie",
+      "mean_cross_axis_paired_difference": 0.002976190476190476,
+      "mean_on_axis_paired_difference": 0.0,
+      "on_axis_rank": 1,
+      "ranking_basis": "complete_seven_axis"
+    },
+    {
+      "cross_axis_rank": 1,
+      "descriptive_rank": 1,
+      "factor": "external_push",
+      "interpretation_status": "resolution_limited_tie",
+      "mean_cross_axis_paired_difference": 0.008928571428571428,
+      "mean_on_axis_paired_difference": 0.0,
+      "on_axis_rank": 1,
+      "ranking_basis": "complete_seven_axis"
+    },
+    {
+      "cross_axis_rank": 1,
+      "descriptive_rank": 1,
+      "factor": "observation_noise",
+      "interpretation_status": "resolution_limited_tie",
+      "mean_cross_axis_paired_difference": 0.0,
+      "mean_on_axis_paired_difference": 0.0,
+      "on_axis_rank": 1,
+      "ranking_basis": "complete_seven_axis"
+    }
+  ],
+  "figures_traceable_to_tables": true,
+  "indeterminate_cells": 0,
+  "invalid_cells": 0,
+  "label": "Full exploratory calibrated-family matrix",
+  "manifest_digest": "d40ed8a8d8621344a75f056c88d2585d5f7c985841f1ce18744eb862d5330fc7",
+  "missing_policy_axis_cells": 0,
+  "nominal_failed_cells": 0,
+  "nominal_summary": {
+    "mean_achieved_vx_mps": 0.007975035874964528,
+    "policies": 21,
+    "tracking_status_counts": {
+      "tracking_not_evaluated": 21
+    }
+  },
+  "non_monotonic_cells": 0,
+  "partial_report": false,
+  "planned_paired_comparisons": 105,
+  "planned_policy_axis_cells": 147,
+  "profile_id": "full_exploratory",
+  "protocol": {
+    "acceptance_mode": "empirical",
+    "confidence": 0.95,
+    "duration_sec": 4.0,
+    "master_seed": 2026,
+    "max_fall_rate": 0.1,
+    "n_trials": 8,
+    "preset": "development",
+    "scenario_profile": "sampled_forward",
+    "search": {
+      "confirmation_master_seed": null,
+      "max_evaluations": 9,
+      "max_iterations": 4,
+      "refine_non_monotonic": false,
+      "screening_points": 5,
+      "tol": 0.05
+    },
+    "tracking_status": "tracking_not_evaluated"
+  },
+  "reference_policy_status": {
+    "candidates_audited": 7,
+    "cross_engine_claim_supported": false,
+    "genuine_reference_status": "blocked_no_compatible_artifact",
+    "strongest_candidate": {
+      "artifact_available": false,
+      "artifact_path": "deploy/robots/g1_23dof/config/policy/velocity/v0/exported/policy.onnx",
+      "artifact_sha256": "4a6789ac4742c8ae3467422f3f6c9a0bb9e19be6f2a425c65a98e27f6ba8ccc3",
+      "artifact_sha256_recorded": "4a6789ac4742c8ae3467422f3f6c9a0bb9e19be6f2a425c65a98e27f6ba8ccc3",
+      "blocker_reason": "The source 23-DoF roster has waist_yaw_joint plus left/right wrist_roll_joint and no waist_roll/waist_pitch joints. | The target 23-DoF contract has waist_yaw/waist_roll/waist_pitch and no wrist joints. Only 21 of 23 joints share names. | Truncating or remapping the four unmatched joints would invent target behavior and is rejected. | Source PD gains also differ from the target profile (for example waist_yaw 200 vs 100, ankles 40 vs 300).",
+      "candidate_id": "unitree_rl_lab_g1_23dof_velocity_v0",
+      "compatibility_status": "requires_robot_model_change",
+      "evaluation_available": false,
+      "joint_compatibility": "21_of_23_names_match",
+      "morphology_compatibility": "requires_robot_model_change",
+      "provenance_status": "documented_external_provenance",
+      "robot_model": "unitree_g1_23dof_rev_1_0 (waist_yaw + wrist_roll variant)",
+      "source_action_dim": 23,
+      "source_observation_dim": 390,
+      "source_revision": "f6937d0c8276d5070d9f93da2be0cfa6d2929d87",
+      "source_url": "https://github.com/chenlockyer/unitree_rl_lab_g1_23dof",
+      "supported_axes": "",
+      "synthetic_fixture": false,
+      "training_backend": "physx",
+      "training_framework": "isaac_lab",
+      "upstream_artifact_recorded": true
+    },
+    "synthetic_fixtures_included": false
+  },
+  "run_completeness": "complete",
+  "run_id": "g1-task10-full_exploratory-d40ed8a8d862",
+  "schema_version": "1.0",
+  "scientifically_resolved_cells": 63,
+  "scope": "full_exploratory_matrix",
+  "status_counts": {
+    "budget_exhausted": 0,
+    "cell_state_not_evaluated": 0,
+    "censored": 84,
+    "converged": 63,
+    "indeterminate": 0,
+    "invalid": 0,
+    "nominal_failed": 0,
+    "nominal_tracking_failed": 0,
+    "non_monotonic": 0,
+    "not_evaluated": 0,
+    "other": 0,
+    "quantized": 0
+  }
+}

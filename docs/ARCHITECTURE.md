@@ -1,6 +1,6 @@
 # Architecture — G1 Sim2Sim Robustness Benchmark
 
-Status: living design, bootstrap revision 0.9 (2026-12-02).
+Status: living design, revision 1.0 (2026-12-02).
 
 This document is the design source of truth for the benchmark. `CLAUDE.md`
 contains the day-to-day commands and conventions; this file defines the system
@@ -104,6 +104,17 @@ src/g1_sim2sim/                     ament_python benchmark package
   g1_sim2sim/benchmark/evaluator.py batch evaluation + cache reuse (implemented)
   g1_sim2sim/benchmark/bisection.py grid-screened radius solver (implemented)
   g1_sim2sim/benchmark/cli.py       `g1_benchmark` CLI (implemented)
+  configs/benchmark/ablation.yaml   Task 10 profiles (implemented)
+  g1_sim2sim/benchmark/ablation_config.py  profile/selection/budget schema (implemented)
+  g1_sim2sim/benchmark/policy_discovery.py native artifact validation/groups (implemented)
+  g1_sim2sim/benchmark/run_manifest.py     scientific identity + hashes (implemented)
+  g1_sim2sim/benchmark/checkpoint.py       atomic cells + resume checkpoint (implemented)
+  g1_sim2sim/benchmark/ablation_orchestrator.py  full-matrix runner (implemented)
+  g1_sim2sim/benchmark/aggregation.py      normalized radius aggregation (implemented)
+  g1_sim2sim/benchmark/sensitivity.py      paired LOO-style contrasts (implemented)
+  g1_sim2sim/benchmark/report_generator.py CSV/JSON/Markdown outputs (implemented)
+  g1_sim2sim/benchmark/plots.py            Matplotlib figures (implemented)
+  g1_sim2sim/benchmark/ablation_cli.py     `g1_run_benchmark` CLI (implemented)
   g1_sim2sim/inference/protocol.py  shared native/external runner protocol (implemented)
   g1_sim2sim/inference/context.py   neutral PolicyStepContext (implemented)
   g1_sim2sim/adapters/contract.py   external deployment contract + audit (implemented)
@@ -117,12 +128,12 @@ src/g1_sim2sim/                     ament_python benchmark package
   configs/isaac_adapter/*.yaml      external schema + candidate audit (implemented)
   launch/sim_g1_stand.launch.py     standing simulation launch (implemented)
   launch/sim2sim_g1.launch.py       closed-loop sim + policy launch (implemented)
-  g1_sim2sim/policy/                ONNX session + metadata loading (planned)
-  g1_sim2sim/execution/             full benchmark runner + scenarios (planned)
+  g1_sim2sim/policy/                ONNX session + metadata loading (implemented in inference/)
+  g1_sim2sim/execution/             full benchmark runner + scenarios (implemented in benchmark/)
   g1_sim2sim/robustness/            seed ledger, statistics, bisection (implemented in benchmark/)
-  g1_sim2sim/results/               metrics + report writers (planned)
+  g1_sim2sim/results/               metrics + report writers (implemented in benchmark/)
 
-tests/                              contract, sim/ROS, DR/trainer, ONNX, parity, closed-loop, disturbance, statistical suites
+tests/                              contract through Task 10 suites (94 tests)
 artifacts/policies/                 21 exported ONNX + metadata sidecars
 artifacts/golden_traces/            seven seed-101 golden traces + JSON summaries
 results/                            generated run outputs; cache is git-ignored
@@ -413,7 +424,7 @@ for control_step in range(horizon_control):
   seed ledger, SHA-256 cache, grid-screened bisection solver, and
   `g1_benchmark` CLI over the same primitive. The separate
   `python -m g1_sim2sim.execution.lockstep` entry point is not required for
-  Task 8 scoring; Task 10 may add a full-matrix orchestrator around
+  Task 8 scoring; Task 10 adds the full-matrix orchestrator around
   `evaluate_policy_batch`/`find_robustness_radius`.
 
 ### 9.3 ROS 2 Jazzy Graph Mode
@@ -428,7 +439,6 @@ Implemented nodes:
 
 Planned nodes: `g1_eval_node` (episode orchestration/results). `/clock`
 publication is also planned; the current launch uses wall timers at 50 Hz.
-
 Topic contract:
 
 | Topic | Type | Direction | Rate | Payload |
@@ -474,8 +484,11 @@ as a simulator reset: the policy clears `prev_action`, cached sensor stamps, and
 noise state so inference resumes instead of rejecting post-reset messages.
 `disturbance_injector_node` validates a command once, relays it on a distinct
 topic, and waits for the owning node's acknowledgement before reporting it as
-applied. The ROS graph is integration validation; published robustness scores
-are produced only by Fast Lockstep Mode.
+applied. All three nodes guard timer callbacks with `rclpy.ok()` and
+`context.ok()` so a SIGINT-invalidated publisher context does not produce a
+step/inference/telemetry error during shutdown. The ROS graph is integration
+validation; published robustness scores are produced only by Fast Lockstep
+Mode.
 
 ROS publication mapping:
 
@@ -1286,7 +1299,9 @@ introduces selection effects; a pointwise 95% Wilson interval at the selected
 radius is not a simultaneous 95% statement over the whole search, all axes, or
 all policies. Task 8 does not implement formal multiple-comparison correction,
 causal ablation inference, or independent held-out confirmation of every radius.
-These limitations are carried into Task 10's reporting requirements.
+These limitations are carried into Task 10's reporting requirements. Task 10
+reports a descriptive operational-score ordering only; it does not attach
+p-values or confidence claims to factor ranks.
 
 ### 11.18 Reproduction
 
@@ -1469,25 +1484,265 @@ reported separately and is currently blocked because the available Unitree
 benchmark's custom 23-DoF model (waist yaw/roll/pitch, no wrists). See
 `docs/ISAAC_REFERENCE.md`.
 
-## 13. Results and reproducibility
+## 13. Task 10 full-matrix ablation orchestration and reporting
 
-Each run writes:
+Task 10 composes the Task 8 evaluator/radius solver into a resumable calibrated-
+family experiment. It does **not** train new policies and does not turn the
+calibrated controllers into an RL LOO experiment. Its supported scientific
+question is narrower:
+
+> How do the seven calibrated Unitree G1 controller configurations differ in
+> survival robustness and velocity-tracking performance under seven controlled
+> disturbance mechanisms?
+
+The original causal training-time DR-attribution question remains future work.
+
+### 13.1 Modules and boundaries
 
 ```text
-results/<run_id>/
-  metadata.json        git SHA, contract/MJCF/ONNX hashes, versions, seeds
-  config.yaml          scenario, policy, axes, thresholds
-  episodes.jsonl       per-episode success, radius bracket, failure reason
-  metrics.json         per-axis radii, confidence intervals, aggregates
-  report.md            human-readable summary
+configs/benchmark/ablation.yaml       quick/full_exploratory/full_statistical
+benchmark/ablation_config.py          validated profile, selection, budget schema
+benchmark/policy_discovery.py         native ONNX/sidecar/SHA validation + groups
+benchmark/run_manifest.py             scientific identity + artifact hashes
+benchmark/checkpoint.py               atomic cell records + run checkpoint
+benchmark/ablation_orchestrator.py    sequential full-matrix runner
+benchmark/aggregation.py              normalized radius + severity tables
+benchmark/sensitivity.py              matched-seed paired contrasts/ranking
+benchmark/report_generator.py         CSV/JSON/Markdown/tables
+benchmark/plots.py                    headless Matplotlib figures
+benchmark/ablation_cli.py             `g1_run_benchmark` CLI
 ```
 
-`results/cache/` is git-ignored. All numeric outputs must include units, the
-contract version, and the seed set. Re-running the same inputs, modes, and seeds
-must reproduce metrics bit-for-bit in lockstep mode (or document the exact
-divergence source if the platform cannot guarantee it).
+`benchmark/` still does not import `rclpy`; matrix execution is lockstep only.
+The ROS 2 graph remains an integration/demonstration path.
 
-## 14. Implementation status
+### 13.2 Profiles
+
+| Profile | Scope | Matrix | Protocol |
+| --- | --- | --- | --- |
+| `quick` | partial integration run | 3 variants × 1 seed × 2 axes = 6 cells | 2 trials, 4 s, empirical, 3 screening points |
+| `full_exploratory` | primary exploratory matrix | 7 × 3 × 7 = 147 cells | 8 trials, 4 s, empirical, 5 screening, ≤9 evaluations |
+| `full_statistical` | optional future matrix | 7 × 3 × 7 = 147 cells | 64 trials, 10 s, Wilson upper bound, 7 screening, ≤15 evaluations |
+
+The quick profile is intentionally partial and is never presented as the full
+ablation. The statistical profile is implemented/validated but is not executed
+automatically by Task 10. A complete exploratory matrix contains 147 individual
+policy-axis searches, 49 variant-axis aggregates, and 105 planned
+factor/seed/axis paired comparisons (5 factors × 3 seeds × 7 axes).
+
+### 13.3 Policy discovery and experiment groups
+
+`discover_calibrated_family` resolves exactly the selected
+`artifacts/policies/<variant>_seed<seed>.onnx` artifacts and their sidecars,
+validates the canonical 78-D/23-D contract, requires `source == fast_calibrated`,
+verifies the ONNX SHA-256 against the sidecar, and rejects missing artifacts,
+duplicate policy IDs, duplicate variant/seed combinations, duplicate ONNX
+hashes, stale sidecars, and unexpected provenance.
+
+Groups are explicit:
+
+1. `calibrated_family` — the only group entering the LOO-style matrix.
+2. `external_reference` — audited genuine candidates; never merged into LOO.
+3. `synthetic_fixture` — excluded from the default scientific experiment.
+4. `unavailable_reference` — recorded but not executable.
+
+`--include-external-reference` fails closed while
+`genuine_reference_status = blocked_no_compatible_artifact`. Synthetic fixtures
+are not an eighth policy family.
+
+### 13.4 Scientific run identity
+
+`BenchmarkRunManifest` separates:
+
+- **scientific identity**: config digest, per-axis protocols and seed-ledger
+  digests, policy ONNX/sidecar hashes, contract hash, recursive model
+  fingerprint, disturbance config hash, behavioral source fingerprints,
+  search/acceptance/tracking settings, expected matrix size, registry digest,
+  evaluation dependency versions, Python version, and CPU execution settings;
+- **execution metadata**: output/cache/run paths, wall-clock generation time,
+  host/user, Git revision and dirty status, budgets, presentation settings, and
+  all installed dependency versions.
+
+Run identity is `SHA-256(scientific_identity)`, not a Git revision. Output/cache
+directories, timestamps, verbosity, resume counters, and documentation edits do
+not change it. Actual relevant source bytes are hashed, so uncommitted
+behavioral changes are captured. Reporting/plot code is excluded from physical
+identity to avoid a circular identity problem where changing generated reports
+changes the experiment.
+
+### 13.5 Checkpoint, resume, and budgets
+
+```text
+results/runs/<run_id>/
+  run_manifest.json
+  checkpoint.json
+  cells/<policy_id>__<axis>.json
+  ledgers/<axis>.json
+  tables/
+  figures/
+  reports/
+  manifests/
+```
+
+Cells are written atomically (temp file + `os.replace`), include a canonical
+record digest, and are validated on resume against the run ID and manifest
+digest. A corrupt/partial completed cell rejects resume rather than silently
+recomputing or accepting it. Episode/batch/search cache records remain in the
+separate Task 8 cache layout.
+
+Execution budgets are per invocation: maximum new episodes, completed cells,
+and wall time. Budgets are checked before starting a batch/cell. The unavoidable
+overrun is bounded by one in-flight batch; `max_batch_overrun_episodes` records
+the configured batch size. A budget stop preserves completed cells, writes a
+partial cell record and checkpoint, and exits 4. `--resume` validates identity
+and continues. The cache remains sequential-writer only.
+
+### 13.6 Aggregation and missing-value semantics
+
+Raw radii stay in physical axis units. Cross-axis work uses
+
+```text
+u = (radius - severity_min) / (severity_max - severity_min)
+```
+
+from the configured axis bounds. For every variant/axis, seed-level radii,
+statuses, brackets, censoring/non-monotonic flags, and per-policy Wilson
+intervals are retained. Descriptive mean/median/min/max/population standard
+deviation are computed only over defined normalized radii. Episode outcomes are
+not pooled across seeds; Wilson bounds are never averaged.
+
+Statuses distinguish converged, censored, non-monotonic, quantized,
+budget-exhausted, indeterminate, nominal-failed, tracking-failed, invalid, and
+not-evaluated cells. Undefined radii remain `null`/empty, never zero. An
+upper-bound-censored `1.0` is a bounded-domain operational score (the tested
+maximum passed), not an exact physical limit.
+
+### 13.7 Paired sensitivity and ranking
+
+For each factor, matched policy seed, and axis:
+
+```text
+delta = normalized_radius_full_dr - normalized_radius_loo
+```
+
+Only same-seed pairs are compared. The output is labelled **paired
+calibrated-controller configuration sensitivity**, not causal DR attribution.
+The five factor mappings are friction→`friction_scale`, mass/CoM→
+`payload_mass_kg`, actuator PD→`pd_kp_kd_drop`, push→`push_impulse_mps`, and
+observation noise→`obs_noise_scale`. Actuator delay and solver degradation are
+cross-axis diagnostics without fictional LOO variants.
+
+Cross-axis scores require all seven axes for a matched seed; incomplete
+coverage is reported as unavailable and is not silently renormalized over
+favorable axes. Ranking is a deterministic descriptive ordering of measured
+operational scores. Differences within the declared search resolution are
+shown as resolution-limited ties. Negative differences are retained. No
+statistical-significance or causal claim is generated.
+
+### 13.8 Outputs
+
+Each run produces:
+
+```text
+tables/robustness_radius_matrix.csv             # 147 planned rows when complete
+tables/robustness_radius_aggregated.csv         # 49 rows
+tables/paired_sensitivity.csv                   # 105 planned rows
+tables/dr_ablation_ranking.csv                  # 5 factors
+tables/severity_response.csv                    # every probed point
+tables/nominal_performance.csv                  # 21 policies
+tables/external_reference_status.csv            # audited candidates
+tables/full_dr_vs_baseline.csv                  # separate descriptive contrast
+tables/run_summary.json
+figures/fig1_loo_heatmap.png
+figures/fig2_dr_marginal_ranking.png
+figures/fig3_survival_curves_with_wilson_ci.png
+figures/fig4_nominal_tracking.png
+figures/fig5_observation_noise_tracking.png
+figures/fig6_radius_status_coverage.png
+reports/ABLATION_REPORT.md
+manifests/run_manifest.json
+manifests/artifact_hashes.json
+ledgers/<axis>.json
+```
+
+CSV is standard-library `csv`; JSON is standard-library `json`. Pandas and
+Parquet are not required. `artifact_hashes.json` never hashes itself. A clean
+report-only regeneration performs no simulator episodes.
+
+### 13.9 CLI modes
+
+`ros2 run g1_sim2sim g1_run_benchmark plan|run|status|report|verify`.
+
+- `plan` validates artifacts/config and prints matrix/workload estimates
+  without simulation.
+- `run` executes/resumes; progress reports the current cell, search status,
+  new episodes, cache hits, and elapsed time.
+- `status` reads the checkpoint, coverage, cache usage, and available artifacts.
+- `report` regenerates tables/figures/Markdown from saved cells only.
+- `verify` checks manifest identity, cell integrity, expected row counts,
+  required files, table consistency, and artifact hashes.
+
+Exit codes: 0 complete/success, 2 invalid input, 3 corrupt/unrecoverable
+infrastructure, 4 valid but incomplete matrix. Physical falls, censoring,
+non-monotonic responses, and nominal failure do not produce infrastructure
+errors.
+
+### 13.10 Task 10 completed exploratory evidence
+
+The primary `full_exploratory` run completed with 147/147 policy-axis cells,
+7,392 simulated episodes, and 2,405 s wall time (Run ID
+`g1-task10-full_exploratory-d40ed8a8d862`). Coverage was 63 converged and 84
+upper-bound-censored cells, with zero non-monotonic, nominal-failing, invalid,
+indeterminate, or missing cells. All five on-axis paired full-DR-minus-LOO
+differences were exactly zero and cross-axis differences were at most `0.0089`
+normalized, below the `0.05` resolution; the experiment therefore does not
+establish a meaningful factor ranking. Nominal forward tracking remained weak
+(mean achieved `vx ≈ 0.0080 m/s`, forward RMSE `0.2982 m/s`). Observation noise
+raised yaw RMSE to `1.215 rad/s` without falls. The 64-trial statistical profile
+and independent confirmation were not executed.
+
+### 13.11 Scientific limitations
+
+- `fast_calibrated` artifacts are not independently RL-trained LOO policies.
+- Policy seeds 101/202/303 are calibration seeds, not training replicates.
+- Eight-trial empirical acceptance is exploratory; any fall exceeds a 10%
+  empirical threshold at n=8.
+- Pointwise Wilson intervals are not simultaneous over the search.
+- Finite grid screening cannot prove the absence of failure pockets.
+- Censoring does not identify an exact robustness limit.
+- Equal axis weighting is a reporting convention.
+- Strong nominal forward-velocity tracking has not been demonstrated.
+- No genuine external transfer or quantitative PhysX-to-MuJoCo gap is
+  established.
+
+## 14. Results and reproducibility
+
+
+Each Task 10 run writes a resumable run directory and a stable published bundle:
+
+```text
+results/runs/<run_id>/
+  run_manifest.json    scientific identity + execution metadata
+  checkpoint.json      planned/completed/partial/failed cells + usage
+  cells/<cell>.json    atomic per-policy-axis search result + point summaries
+  ledgers/<axis>.json  frozen scenario ledger
+  tables/ figures/ reports/ manifests/
+
+results/
+  tables/              curated scientific CSVs + run_summary.json
+  figures/             six Task 10 figures
+  reports/             ABLATION_REPORT.md
+  manifests/           run_manifest.json + artifact_hashes.json
+  ledgers/             frozen scenario ledgers
+```
+
+`results/cache/` and internal episode/batch/search records are git-ignored. All
+numeric outputs include units, the contract version, and the seed set. Re-running
+the same inputs, modes, and seeds reproduces metrics bit-for-bit in lockstep
+mode; a cache replay executes no new episodes for valid completed work. Runtime
+and cache counters are execution metadata and may differ.
+
+## 15. Implementation status
 
 | Area | Status |
 | --- | --- |
@@ -1530,10 +1785,19 @@ divergence source if the platform cannot guarantee it).
 | ROS 2 external mode + `/g1/source_policy_obs` + timestamp gating | implemented, fixture integration tested |
 | `g1_reference inspect/validate/register/parity/nominal/list` | implemented, tested |
 | Task 9 suite (10 primary + 1 audit regression; 81 total) | implemented, passing |
+| Task 10 ablation config + policy discovery + run manifest | implemented, tested |
+| Task 10 atomic checkpoint/resume/budgeted orchestration | implemented, tested |
+| Task 10 normalized aggregation + paired seeded sensitivity/ranking | implemented, tested |
+| Task 10 CSV/JSON/Markdown + six Matplotlib figures | implemented, tested |
+| Task 10 `g1_run_benchmark plan/run/status/report/verify` | implemented, tested |
+| Task 10 suite (10 primary + 2 extra; ROS guard; 94 total) | implemented, passing |
+| Task 10 full exploratory matrix (21 × 7; 147/147 cells) | executed, 63 converged + 84 censored, 0 invalid |
+| Task 10 `full_statistical` 64-trial matrix | implemented, **not executed**; independent confirmation not executed |
+| ROS 2 timer shutdown guard | implemented, regression-tested; live smoke logged zero publisher-context errors |
 | Genuine external policy acquisition / transfer validation | **blocked**: no compatible custom-23-DoF artifact found |
 | ROS 2 evaluator node | planned |
-| Task 10 full-matrix orchestrator / independent confirmation | planned |
-| Results/report CLI and CI | planned |
+| Full-matrix orchestrator / independent confirmation | full-matrix orchestrator **implemented**; independent confirmation study not executed |
+| Results/report CLI and CI | results/report CLI **implemented**; CI not configured |
 
 When implementing a planned row, update this table and `CLAUDE.md` in the same
 change.

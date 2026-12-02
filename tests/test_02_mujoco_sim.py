@@ -238,6 +238,24 @@ class _RosHarness:
 # Test 7
 # ---------------------------------------------------------------------------
 @pytest.mark.usefixtures("ros_context")
+def test_timer_ignores_invalid_rclpy_context(monkeypatch) -> None:
+    harness = _RosHarness(enable_timer=False)
+    calls: list[int] = []
+    try:
+        monkeypatch.setattr(
+            harness.node, "step_once", lambda: calls.append(1)
+        )
+        import rclpy
+
+        with monkeypatch.context() as context_patch:
+            context_patch.setattr(rclpy, "ok", lambda: False)
+            harness.node._on_timer()
+        assert calls == []
+    finally:
+        harness.close()
+
+
+@pytest.mark.usefixtures("ros_context")
 def test_mujoco_sim_node_publishes_state_topics() -> None:
     harness = _RosHarness(enable_timer=False)
     try:

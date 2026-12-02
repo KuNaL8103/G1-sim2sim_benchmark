@@ -409,7 +409,14 @@ class OnnxPolicyNode(Node):
             f"active={self._noise_active}"
         )
 
+    def _ros_context_is_active(self) -> bool:
+        return bool(rclpy.ok() and self.context.ok())
+
     def _on_timer(self) -> None:
+        # SIGINT may invalidate the rclpy context while a timer callback is
+        # already queued. Do not infer/publish against a dead context.
+        if not self._ros_context_is_active():
+            return
         # Process each synchronized joint-state/IMU snapshot exactly once. An
         # external policy that declares base_lin_vel also requires a pelvis twist
         # from the same simulation timestamp.
@@ -428,6 +435,8 @@ class OnnxPolicyNode(Node):
         try:
             self.step_once()
         except Exception as exc:  # keep the graph alive; surface the failure
+            if not self._ros_context_is_active():
+                return
             self.get_logger().error(f"policy inference failed: {exc}")
 
     def _effective_cmd_vel(self) -> np.ndarray:

@@ -7,6 +7,7 @@ from typing import Any
 import numpy as np
 import rclpy
 from builtin_interfaces.msg import Time as TimeMsg
+from geometry_msgs.msg import TwistStamped
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from sensor_msgs.msg import Imu, JointState
@@ -69,6 +70,9 @@ class MujocoSimNode(Node):
         )
         self._imu_pub = self.create_publisher(Imu, "/g1/imu", 10)
         self._is_fallen_pub = self.create_publisher(Bool, "/g1/is_fallen", 10)
+        self._pelvis_twist_pub = self.create_publisher(
+            TwistStamped, "/g1/pelvis_twist", 10
+        )
         self.create_subscription(
             Float64MultiArray,
             "/g1/joint_cmd",
@@ -136,6 +140,17 @@ class MujocoSimNode(Node):
         self._imu_pub.publish(imu)
 
         self._is_fallen_pub.publish(Bool(data=bool(state.is_fallen)))
+
+        pelvis_twist = TwistStamped()
+        pelvis_twist.header.stamp = stamp
+        pelvis_twist.header.frame_id = "pelvis"
+        pelvis_twist.twist.linear.x = float(state.base_lin_vel_body[0])
+        pelvis_twist.twist.linear.y = float(state.base_lin_vel_body[1])
+        pelvis_twist.twist.linear.z = float(state.base_lin_vel_body[2])
+        pelvis_twist.twist.angular.x = float(state.base_ang_vel_body[0])
+        pelvis_twist.twist.angular.y = float(state.base_ang_vel_body[1])
+        pelvis_twist.twist.angular.z = float(state.base_ang_vel_body[2])
+        self._pelvis_twist_pub.publish(pelvis_twist)
 
     def _on_joint_cmd(self, msg: Float64MultiArray) -> None:
         values = np.asarray(msg.data, dtype=np.float32).reshape(-1)

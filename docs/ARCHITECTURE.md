@@ -1,6 +1,6 @@
 # Architecture — G1 Sim2Sim Robustness Benchmark
 
-Status: living design, bootstrap revision 0.5 (2026-11-27).
+Status: living design, bootstrap revision 0.6 (2026-12-02).
 
 This document is the design source of truth for the benchmark. `CLAUDE.md`
 contains the day-to-day commands and conventions; this file defines the system
@@ -81,20 +81,22 @@ src/g1_sim2sim/                     ament_python benchmark package
   configs/dr/*.yaml                 five-factor training variants (implemented)
   g1_sim2sim/contract/schema.py     Pydantic contract + math (implemented)
   g1_sim2sim/sim/mujoco_env.py      CPU MuJoCo wrapper (implemented)
-  g1_sim2sim/ros_nodes/             ROS 2 sim node (implemented); policy/eval planned
+  g1_sim2sim/ros_nodes/mujoco_sim_node.py  sim node (implemented)
+  g1_sim2sim/ros_nodes/onnx_policy_node.py ONNX policy node (implemented)
   g1_sim2sim/train/dr_config.py     DR schema + YAML loaders (implemented)
   g1_sim2sim/train/mjlab_wrapper.py bridge + policy family generator (implemented)
   g1_sim2sim/export/onnx_exporter.py checkpoint -> ONNX + sidecar (implemented)
   g1_sim2sim/inference/onnx_runner.py deterministic ORT runner (implemented)
   g1_sim2sim/parity/golden_trace.py trace recorder + verifier (implemented)
   launch/sim_g1_stand.launch.py     standing simulation launch (implemented)
+  launch/sim2sim_g1.launch.py       closed-loop sim + policy launch (implemented)
   g1_sim2sim/policy/                ONNX session + metadata loading (planned)
   g1_sim2sim/execution/             lockstep runner + scenarios (planned)
   g1_sim2sim/robustness/            eval axes, bisection engine (planned)
   g1_sim2sim/adapters/isaaclab/     metadata/parity adapter (planned)
   g1_sim2sim/results/               metrics + report writers (planned)
 
-tests/                              contract, sim/ROS, DR/trainer, ONNX, parity suites
+tests/                              contract, sim/ROS, DR/trainer, ONNX, parity, closed-loop suites
 artifacts/policies/                 21 exported ONNX + metadata sidecars
 artifacts/golden_traces/            seven seed-101 golden traces + JSON summaries
 results/                            generated run outputs; cache is git-ignored
@@ -367,47 +369,53 @@ for control_step in range(horizon_control):
 
 ### 9.3 ROS 2 Jazzy Graph Mode
 
-Four cooperating nodes (planned package `g1_sim2sim.ros_nodes`):
+Implemented nodes:
 
 | Node | Responsibility |
 | --- | --- |
-| `g1_sim_node` | owns `MjModel`/`MjData`, advances 1 kHz, publishes state/IMU/fall status/clock, applies commands and disturbances |
-| `g1_policy_node` | builds the 78-D observation, runs ONNX once per new synchronized state, publishes raw actions |
-| `g1_disturbance_node` | schedules and publishes disturbance wrenches |
-| `g1_eval_node` | orchestrates episodes, detects falls, records metrics/traces |
+| `mujoco_sim_node` | owns `MjModel`/`MjData`, advances 1 kHz, publishes joint state/IMU/pelvis twist/fall status at 50 Hz, applies raw actions and reset service |
+| `onnx_policy_node` | clamps `/cmd_vel`, remaps joint state by name, builds the 78-D observation, runs ONNX once per matched state/IMU stamp, publishes raw actions and policy observation |
 
-Implemented subset: `mujoco_sim_node` plays the `g1_sim_node` role and
-`sim_g1_stand.launch.py` starts it. The policy, disturbance, and evaluator nodes
-remain planned; the topic contract below is the target for those nodes.
+Planned nodes: `g1_disturbance_node` (wrench scheduling) and `g1_eval_node`
+(episode orchestration/results). `/clock` publication is also planned; the
+current launch uses wall timers at 50 Hz.
 
 Topic contract:
 
 | Topic | Type | Direction | Rate | Payload |
 | --- | --- | --- | ---: | --- |
-| `/cmd_vel` | `geometry_msgs/msg/Twist` | evaluator → policy/sim | ≤50 Hz | `linear.x`, `linear.y`, `angular.z`; other fields ignored |
-| `/g1/joint_states` | `sensor_msgs/msg/JointState` | sim → policy/eval | 50 Hz | 23 names in canonical order; `position=q`, `velocity=dq`, `effort=tau` |
+| `/cmd_vel` | `geometry_msgs/msg/Twist` | teleop/eval → policy | ≤50 Hz | `linear.x`, `linear.y`, `angular.z`; clamped by policy node to `[-1.0,1.5]`, `[-0.6,0.6]`, `[-1.5,1.5]` |
+| `/g1/joint_states` | `sensor_msgs/msg/JointState` | sim → policy/eval | 50 Hz | 23 names; policy remaps by name into canonical order |
 | `/g1/imu` | `sensor_msgs/msg/Imu` | sim → policy/eval | 50 Hz | orientation `framequat` (w,x,y,z fields), angular velocity `gyro`, linear acceleration `accelerometer` |
+| `/g1/pelvis_twist` | `geometry_msgs/msg/TwistStamped` | sim → eval | 50 Hz | `frame_id=pelvis`, body-frame linear/angular velocity |
 | `/g1/joint_cmd` | `std_msgs/msg/Float64MultiArray` | policy → sim | 50 Hz | exactly 23 raw actions, canonical order; sim applies the PD law |
+| `/g1/policy_obs` | `std_msgs/msg/Float64MultiArray` | policy → eval | 50 Hz | exactly 78 values, introspected policy input |
 | `/g1/is_fallen` | `std_msgs/msg/Bool` | sim → eval | 50 Hz | `True` when pelvis height < 0.35 m or gravity tilt > 60° |
-| `/g1/disturbance_cmd` | `geometry_msgs/msg/WrenchStamped` | disturbance → sim | event / ≤50 Hz | wrench in `pelvis` frame, applied at pelvis COM; zero clears |
-| `/clock` | `rosgraph_msgs/msg/Clock` | sim → all | 1 kHz / 50 Hz | simulation time for `use_sim_time` |
+| `/g1/disturbance_cmd` | `geometry_msgs/msg/WrenchStamped` | disturbance → sim | event / ≤50 Hz | planned; wrench in `pelvis` frame |
+| `/clock` | `rosgraph_msgs/msg/Clock` | sim → all | 50 Hz | planned simulation-time clock |
+
+Services:
+
+| Service | Type | Direction | Behavior |
+| --- | --- | --- | --- |
+| `/g1/reset_sim` | `std_srvs/srv/Trigger` | eval → sim | reset MuJoCo to `home`, zero command, publish fresh state |
+| `/g1/reset_policy` | `std_srvs/srv/Trigger` | eval → policy | zero the policy `prev_action` |
 
 `/g1/joint_cmd` carries raw actions, not torques, so the ROS path cannot diverge
-from the lockstep PD implementation. The 23-element array is validated for
-length, finiteness, and freshness; stale commands are held only up to a bounded
-timeout and the episode is marked invalid if the policy misses its deadline.
+from the PD implementation. The policy node validates command length and
+finiteness before forwarding actions. `use_cmd_vel_timeout` defaults to `false`
+so teleop commands hold; enabling it zeroes `/cmd_vel` after
+`cmd_vel_timeout_sec`.
 
 QoS: control/state topics use reliable, keep-last depth 1, volatile durability.
-Sensor topics may use best-effort QoS but the benchmark configuration pins one
-profile and records it. All nodes use a single-threaded executor or a strictly
-ordered callback group; no parallel callbacks may mutate the simulation state.
+All nodes use a single-threaded executor; no parallel callbacks mutate the
+simulation state.
 
-Scheduling: `g1_sim_node` owns simulation time and publishes `/clock`. Policy
-inference is triggered only by a new synchronized `(joint_states, imu)` pair at
-the same simulation stamp; it never runs ahead of physics. If pair synchronization
-or a deadline fails, the episode is flagged and excluded from scoring. ROS Graph
-Mode is integration validation; published robustness scores are produced only by
-Fast Lockstep Mode.
+Scheduling: `mujoco_sim_node` owns simulation stepping and timestamps each
+JointState/IMU pair with sim time. `onnx_policy_node` runs a 50 Hz timer but
+executes inference only once per matched `(joint_states, imu)` stamp, avoiding
+duplicate actions on stale state. The ROS graph is integration validation;
+published robustness scores are produced only by Fast Lockstep Mode.
 
 ROS publication mapping:
 
@@ -419,10 +427,22 @@ joint_states.effort     = tau[23]
 imu.orientation         = [w, x, y, z] from framequat
 imu.angular_velocity    = gyro body rates
 imu.linear_acceleration = accelerometer body specific force
+pelvis_twist.linear     = base_lin_vel_body
+pelvis_twist.angular    = base_ang_vel_body
 ```
 
 The base pose is available as TF `world -> pelvis` (planned) for visualization;
 the 78-D observation deliberately does not use base position or linear velocity.
+
+Closed-loop teleop launch:
+
+```bash
+ros2 launch g1_sim2sim sim2sim_g1.launch.py policy_variant:=full_dr seed:=101
+# second terminal
+ros2 run teleop_twist_keyboard teleop_twist_keyboard
+# or:
+ros2 topic pub -r 10 /cmd_vel geometry_msgs/msg/Twist "{linear: {x: 0.4}}"
+```
 
 ### 9.4 ONNX export and deterministic inference
 
@@ -788,6 +808,7 @@ divergence source if the platform cannot guarantee it).
 | Quaternion, projected-gravity, observation, PD helpers | implemented |
 | CPU MuJoCo wrapper (`G1MujocoSim`, `G1SimState`) | implemented, 1 kHz/50 Hz tested |
 | `mujoco_sim_node` + standing launch file | implemented, launch-smoke verified |
+| `/g1/pelvis_twist` body-twist publication | implemented, tested |
 | Five-factor DR schema + 7 YAML variants | implemented, LOO matrix tested |
 | `MjlabEnvironmentBridge` DR mutations/restore | implemented, tested |
 | `fast_calibrated` MLP checkpoint family | implemented, 3-axis closed-loop tested |
@@ -796,9 +817,11 @@ divergence source if the platform cannot guarantee it).
 | 21-policy ONNX artifact family (`artifacts/policies`) | implemented, 7 variants × 3 seeds |
 | Golden-trace recorder + teacher/closed-loop verifier | implemented, all 7 variants < 1e-5 |
 | Seven seed-101 golden traces (`artifacts/golden_traces`) | implemented |
-| Contract + sim/ROS + DR/trainer + ONNX + parity suite (38 tests) | implemented, passing |
+| `onnx_policy_node` + `/g1/reset_policy` | implemented, remap/clamp/timeout tested |
+| Closed-loop `sim2sim_g1.launch.py` graph | implemented, live topic smoke verified |
+| Contract + sim/ROS + DR/trainer + ONNX + parity + closed-loop suite (46 tests) | implemented, passing |
 | Fast Lockstep runner CLI wired to ONNX | planned |
-| ROS 2 policy/disturbance/evaluator nodes | planned |
+| ROS 2 disturbance/evaluator nodes | planned |
 | Seven evaluation disturbance axes + sampler | planned (mapped in section 10.4) |
 | Bisection radius engine | planned (algorithm specified here) |
 | Isaac Lab adapter / parity harness | planned |

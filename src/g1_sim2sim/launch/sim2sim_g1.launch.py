@@ -48,6 +48,13 @@ def generate_launch_description() -> LaunchDescription:
     disturbance_config_arg = DeclareLaunchArgument(
         "disturbance_config", default_value=""
     )
+    policy_kind_arg = DeclareLaunchArgument("policy_kind", default_value="native")
+    external_contract_arg = DeclareLaunchArgument(
+        "external_policy_contract", default_value=""
+    )
+    allow_unverified_arg = DeclareLaunchArgument(
+        "allow_unverified_provenance", default_value="false"
+    )
 
     def launch_setup(context):
         policy_variant = LaunchConfiguration("policy_variant").perform(context)
@@ -66,7 +73,37 @@ def generate_launch_description() -> LaunchDescription:
             context
         )
         enable_disturbances = disturbances_value in ("true", "1", "yes", "on")
-        resolved_onnx = resolve_onnx_path(policy_variant, seed, onnx_path)
+        policy_kind = (
+            LaunchConfiguration("policy_kind").perform(context).strip().lower()
+        )
+        external_contract = LaunchConfiguration(
+            "external_policy_contract"
+        ).perform(context)
+        allow_unverified = (
+            LaunchConfiguration("allow_unverified_provenance")
+            .perform(context)
+            .strip()
+            .lower()
+            in ("true", "1", "yes", "on")
+        )
+        if policy_kind == "external":
+            if not onnx_path:
+                raise ValueError(
+                    "policy_kind:=external requires an absolute onnx_path"
+                )
+            if not external_contract:
+                raise ValueError(
+                    "policy_kind:=external requires external_policy_contract"
+                )
+            resolved_onnx = str(Path(onnx_path).expanduser().resolve())
+            if not Path(resolved_onnx).is_file():
+                raise FileNotFoundError(f"ONNX policy not found: {resolved_onnx}")
+        elif policy_kind == "native":
+            resolved_onnx = resolve_onnx_path(policy_variant, seed, onnx_path)
+        else:
+            raise ValueError(
+                f"unknown policy_kind {policy_kind!r}; expected native or external"
+            )
 
         nodes = [
             Node(
@@ -98,6 +135,9 @@ def generate_launch_description() -> LaunchDescription:
                         "cmd_vel_timeout_sec": 0.5,
                         "enable_disturbances": enable_disturbances,
                         "disturbance_config_path": disturbance_config,
+                        "policy_kind": policy_kind,
+                        "external_policy_contract": external_contract,
+                        "allow_unverified_provenance": allow_unverified,
                     }
                 ],
             ),
@@ -127,6 +167,9 @@ def generate_launch_description() -> LaunchDescription:
             timeout_arg,
             disturbances_arg,
             disturbance_config_arg,
+            policy_kind_arg,
+            external_contract_arg,
+            allow_unverified_arg,
             OpaqueFunction(function=launch_setup),
         ]
     )

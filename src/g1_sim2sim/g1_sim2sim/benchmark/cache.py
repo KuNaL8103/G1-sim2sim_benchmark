@@ -140,6 +140,12 @@ def implementation_fingerprint() -> str:
         "disturbances/episode.py",
         "benchmark/config.py",
         "benchmark/evaluator.py",
+        "adapters/contract.py",
+        "adapters/mapping.py",
+        "adapters/observations.py",
+        "adapters/actions.py",
+        "adapters/isaac_lab_adapter.py",
+        "adapters/parity.py",
     )
     digest = hashlib.sha256()
     for relative in sorted(relative_files):
@@ -180,6 +186,9 @@ class CacheIdentityContext:
     onnxruntime_version: str
     numpy_version: str
     inference_settings: dict[str, Any]
+    # Only present for external adapted policies. Native identities omit this
+    # key entirely so their Task 8 cache keys are not silently widened.
+    adapter_identity: dict[str, Any] | None = None
 
     @classmethod
     def from_sim_runner(
@@ -188,6 +197,40 @@ class CacheIdentityContext:
         runner: Any,
         disturbance_config: DisturbanceConfig,
     ) -> CacheIdentityContext:
+        external_contract = getattr(runner, "external_contract", None)
+        if external_contract is not None:
+            behavioral = dict(runner.behavioral_fingerprint())
+            return cls(
+                policy_id=str(
+                    external_contract.identity.policy_id
+                ),
+                policy_onnx_sha256=str(runner.onnx_sha256),
+                policy_sidecar_sha256=sha256_file(runner.contract_path),
+                contract_sha256=contract_sha256(sim.contract),
+                model_fingerprint=model_fingerprint(sim.scene_path),
+                disturbance_config_sha256=disturbance_config_sha256(
+                    disturbance_config
+                ),
+                evaluator_fingerprint=implementation_fingerprint(),
+                mujoco_version=str(mujoco.__version__),
+                onnxruntime_version=str(ort.__version__),
+                numpy_version=str(np.__version__),
+                inference_settings=_inference_settings(),
+                adapter_identity={
+                    "policy_kind": "external",
+                    "external_contract_sha256": external_contract.digest(),
+                    "compatibility_status": runner.compatibility.status,
+                    "provenance_level": (
+                        external_contract.identity.policy_provenance
+                    ),
+                    "source_provenance_id": behavioral.get(
+                        "source_provenance_id"
+                    ),
+                    "behavioral_fingerprint": runner.adapter_fingerprint(),
+                    "behavioral_inputs": behavioral,
+                },
+            )
+
         sidecar = getattr(runner, "sidecar", None)
         if sidecar is None:
             raise ValueError(
@@ -217,7 +260,7 @@ class CacheIdentityContext:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload = {
             "policy_id": self.policy_id,
             "policy_onnx_sha256": self.policy_onnx_sha256,
             "policy_sidecar_sha256": self.policy_sidecar_sha256,
@@ -230,6 +273,9 @@ class CacheIdentityContext:
             "numpy_version": self.numpy_version,
             "inference_settings": self.inference_settings,
         }
+        if self.adapter_identity is not None:
+            payload["adapter_identity"] = self.adapter_identity
+        return payload
 
 
 def episode_cache_config(

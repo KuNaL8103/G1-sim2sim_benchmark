@@ -22,6 +22,106 @@ Task 8 establishes software correctness, determinism, cache reuse, and a
 bounded search. It does not establish causal domain-randomization effects,
 cross-engine (PhysX/Isaac-to-MuJoCo) parity, or publication-level robustness.
 
+## External reference policies (Task 9)
+
+Genuine external policies are a **separate comparison group**, never additional
+LOO variants. They must ship an `ExternalPolicyContract` describing their own
+robot joint roster, observation terms, action semantics, actuator profile,
+inference signature, history, and provenance. See
+`docs/ISAAC_REFERENCE.md` for the candidate audit and the current blocker.
+
+Inspect and validate before any evaluation:
+
+```bash
+ros2 run g1_sim2sim g1_reference inspect \
+  --onnx-path /absolute/path/reference.onnx \
+  --mapping /absolute/path/reference_contract.yaml --json
+
+ros2 run g1_sim2sim g1_reference validate \
+  --onnx-path /absolute/path/reference.onnx \
+  --mapping /absolute/path/reference_contract.yaml
+```
+
+`validate` exits 0 only for `compatible` or
+`compatible_with_explicit_adapter`. A morphology mismatch
+(`requires_robot_model_change`) is not repaired by truncating actions or
+zero-padding observations. Register a verified local artifact without copying
+its weights:
+
+```bash
+ros2 run g1_sim2sim g1_reference register \
+  --onnx-path "$PWD/artifacts/reference_policies/reference.onnx" \
+  --mapping "$PWD/artifacts/reference_policies/reference_contract.yaml" \
+  --registry "$PWD/artifacts/reference_policies/registry.json"
+```
+
+Run adapter parity and a nominal evaluation:
+
+```bash
+ros2 run g1_sim2sim g1_reference parity \
+  --onnx-path /absolute/path/reference.onnx \
+  --mapping /absolute/path/reference_contract.yaml
+
+ros2 run g1_sim2sim g1_reference nominal \
+  --onnx-path /absolute/path/reference.onnx \
+  --mapping /absolute/path/reference_contract.yaml \
+  --preset smoke --n-trials 8 --duration 4.0 \
+  --scenario-profile fixed_forward --vx 0.3 --vy 0.0 --wz 0.0 \
+  --cache-dir /tmp/opencode/g1_reference_cache \
+  --output /tmp/opencode/reference_nominal.json
+```
+
+Synthetic fixtures are labeled `evidence_level: synthetic_fixture_smoke` and
+require `--allow-synthetic`; they are never genuine transfer evidence. If a
+contract has a `training_seed`, it is reported as the documented source seed; the
+benchmark does not assign seed 101 to an unknown training run.
+
+The existing `g1_benchmark` evaluate/radius commands also accept
+`--external-contract`:
+
+```bash
+ros2 run g1_sim2sim g1_benchmark radius \
+  --external-contract /absolute/path/reference_contract.yaml \
+  --onnx-path /absolute/path/reference.onnx \
+  --allow-synthetic \
+  --preset smoke --axis push_impulse_mps --n-trials 8 --duration 4.0 \
+  --master-seed 2026 --scenario-profile sampled_forward \
+  --screening-points 5 --max-iter 4 --max-evaluations 9 --tol 0.05 \
+  --acceptance-mode empirical \
+  --cache-dir /tmp/opencode/g1_reference_cache
+```
+
+External episode keys include the source ONNX SHA-256, external contract
+SHA-256, mapping/observation/action/history/normalization/default-pose/actuator
+fingerprints, and the adapter implementation fingerprint. Changing a mapping or
+default pose invalidates dependent results even when the ONNX file is unchanged.
+Cached episodes are reused results, not inference-state replays; the adapter is
+reset before every real episode.
+
+Tracking qualification uses the same `TrackingThresholds` endpoint as native
+policies. The Task 9 provisional exploratory thresholds are `vx RMSE ≤ 0.15`,
+`vy RMSE ≤ 0.10`, `wz RMSE ≤ 0.25`; select thresholds before seeing results and
+do not relax them afterward. A survival-only radius is not a locomotion-
+performance radius.
+
+If nominal survival fails, the radius search reports `nominal_failed`; if
+tracking is enabled and fails, it reports `nominal_tracking_failed`. If every
+screened severity passes, the result is `upper_bound_censored`, not an exact
+physical limit. If an axis cannot be given a fair observation-noise definition
+for a source policy, mark that axis unsupported for that reference instead of
+silently comparing unequal protocols. When an external contract reports material
+actuator-gain differences, `pd_kp_kd_drop` is marked
+`target_profile_relative`; do not report it as source-actuator robustness.
+Observation-noise metadata likewise lists any additional source terms that are
+unnoised because the seven-axis suite does not define their magnitudes.
+
+Current status: no genuine compatible external G1 policy has been acquired for
+this benchmark's custom 23-DoF joint family. The strongest 23-DoF Unitree
+candidates use waist yaw + wrist roll, while the target uses waist yaw/roll/pitch
+and no wrists. Genuine external-policy scientific validation remains blocked;
+the adapter infrastructure, synthetic fixture integration, cache identity,
+statistical engine, and ROS 2 path are complete.
+
 ## Build
 
 ```bash

@@ -46,6 +46,21 @@ def _validate_seed(seed: int) -> int:
 def _policy_provenance(runner: Any) -> tuple[
     str, str, int | None, str | None, dict[str, Any]
 ]:
+    external_contract = getattr(runner, "external_contract", None)
+    provenance_record = getattr(runner, "provenance_record", None)
+    if external_contract is not None and callable(provenance_record):
+        record = dict(provenance_record())
+        policy_id = str(record.get("policy_id", "external_reference"))
+        policy_sha256 = record.get("policy_sha256")
+        policy_seed = record.get("training_seed")
+        return (
+            policy_id,
+            "external_reference",
+            int(policy_seed) if policy_seed is not None else None,
+            str(policy_sha256) if policy_sha256 else None,
+            record,
+        )
+
     sidecar = getattr(runner, "sidecar", None)
     if sidecar is None:
         return (
@@ -174,6 +189,7 @@ class EpisodeResult:
     mean_vy: float | None = None
     mean_wz: float | None = None
     trace: dict[str, np.ndarray] | None = field(default=None, repr=False)
+    adapter_metadata: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-compatible result without the optional raw trace."""
@@ -295,6 +311,19 @@ def run_disturbed_episode(
         injector.reset(seed=resolved_disturbance_seed)
         injector.apply(axis_name, severity, resolved_disturbance_seed)
 
+        # Every real episode starts from a clean policy runner. A cached
+        # episode is a reused result, not an inference-state replay, so this
+        # reset is unconditional for runners that expose episode state.
+        reset_runner = getattr(runner, "reset_episode", None)
+        if not initial_state.is_fallen and callable(reset_runner):
+            try:
+                reset_runner()
+            except Exception as exc:
+                termination_reason = "inference_error"
+                failure_category = "inference"
+                error_message = f"policy reset failed: {exc}"
+                max_steps = 0
+
         is_fallen = bool(initial_state.is_fallen)
         survival_time = float(initial_state.sim_time)
         simulated_duration = float(initial_state.sim_time)
@@ -305,6 +334,7 @@ def run_disturbed_episode(
         else:
             for _ in range(max_steps):
                 try:
+                    state_before = sim.get_raw_state()
                     clean_obs = sim.get_observation(command)
                     noisy_obs = injector.transform_observation(clean_obs)
                 except Exception as exc:
@@ -315,7 +345,30 @@ def run_disturbed_episode(
                     break
 
                 try:
-                    action = runner.predict(noisy_obs)
+                    if (
+                        getattr(runner, "requires_step_context", False)
+                        and hasattr(runner, "predict_from_context")
+                    ):
+                        # External policies may require raw physical state that
+                        # is not in the 78-D canonical observation. The context
+                        # carries both the noisy canonical vector (authoritative
+                        # for shared sensor terms) and clean raw state (for
+                        # additional terms such as base linear velocity).
+                        from ..inference.context import PolicyStepContext
+
+                        context = PolicyStepContext.from_sim_state(
+                            state_before,
+                            cmd_vel=command,
+                            canonical_observation=noisy_obs,
+                            clean_canonical_observation=clean_obs,
+                            noise_active=bool(
+                                injector.active_axis == "obs_noise_scale"
+                                and not injector.is_noop
+                            ),
+                        )
+                        action = runner.predict_from_context(context)
+                    else:
+                        action = runner.predict(noisy_obs)
                 except Exception as exc:
                     termination_reason = "inference_error"
                     failure_category = "inference"
@@ -422,6 +475,18 @@ def run_disturbed_episode(
     wz_values = [float(value) for value in recorded["wz"]]
     torque_values = [np.asarray(value, dtype=np.float64) for value in recorded["torque"]]
 
+    adapter_metadata: dict[str, Any] | None = None
+    if (
+        getattr(runner, "external_contract", None) is not None
+        and hasattr(runner, "get_policy_metadata")
+    ):
+        try:
+            adapter_metadata = dict(runner.get_policy_metadata())
+        except Exception as exc:  # metadata must not invalidate a physical run
+            adapter_metadata = {
+                "adapter_metadata_error": f"{type(exc).__name__}: {exc}"
+            }
+
     return EpisodeResult(
         policy_id=policy_id,
         variant_name=variant_name,
@@ -473,4 +538,5 @@ def run_disturbed_episode(
         mean_vy=(float(np.mean(vy_values)) if vy_values else None),
         mean_wz=(float(np.mean(wz_values)) if wz_values else None),
         trace=trace,
+        adapter_metadata=adapter_metadata,
     )

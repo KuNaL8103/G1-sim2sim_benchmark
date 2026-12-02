@@ -9,13 +9,14 @@ from typing import Any
 
 import numpy as np
 import rclpy
-from geometry_msgs.msg import Twist
+from geometry_msgs.msg import Twist, TwistStamped
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from sensor_msgs.msg import Imu, JointState
 from std_msgs.msg import Float64MultiArray, String
 from std_srvs.srv import Trigger
 
+from ..adapters import IsaacLabPolicyAdapter, PolicyStepContext
 from ..contract import (
     G1Contract,
     assemble_observation,
@@ -63,6 +64,9 @@ class OnnxPolicyNode(Node):
         cmd_vel_timeout_sec: float | None = None,
         enable_disturbances: bool | None = None,
         disturbance_config_path: str | None = None,
+        policy_kind: str | None = None,
+        external_policy_contract: str | None = None,
+        allow_unverified_provenance: bool | None = None,
         **kwargs: Any,
     ) -> None:
         overrides = list(kwargs.pop("parameter_overrides", []) or [])
@@ -102,6 +106,26 @@ class OnnxPolicyNode(Node):
             "disturbance_config_path",
             None if disturbance_config_path is None else str(disturbance_config_path),
         )
+        add_override(
+            "policy_kind",
+            None if policy_kind is None else str(policy_kind),
+        )
+        add_override(
+            "external_policy_contract",
+            (
+                None
+                if external_policy_contract is None
+                else str(Path(external_policy_contract).expanduser())
+            ),
+        )
+        add_override(
+            "allow_unverified_provenance",
+            (
+                None
+                if allow_unverified_provenance is None
+                else bool(allow_unverified_provenance)
+            ),
+        )
         if overrides:
             kwargs["parameter_overrides"] = overrides
 
@@ -114,6 +138,9 @@ class OnnxPolicyNode(Node):
         self.declare_parameter("cmd_vel_timeout_sec", 0.5)
         self.declare_parameter("enable_disturbances", False)
         self.declare_parameter("disturbance_config_path", "")
+        self.declare_parameter("policy_kind", "native")
+        self.declare_parameter("external_policy_contract", "")
+        self.declare_parameter("allow_unverified_provenance", False)
 
         self.onnx_path = Path(str(self.get_parameter("onnx_path").value)).expanduser()
         control_rate_hz = float(self.get_parameter("control_rate_hz").value)
@@ -135,7 +162,50 @@ class OnnxPolicyNode(Node):
         )
 
         self.contract: G1Contract = load_contract()
-        self.runner = OnnxPolicyRunner(self.onnx_path, contract=self.contract)
+        self.policy_kind = str(self.get_parameter("policy_kind").value).strip().lower()
+        self.external_policy_contract = str(
+            self.get_parameter("external_policy_contract").value
+        )
+        self.allow_unverified_provenance = bool(
+            self.get_parameter("allow_unverified_provenance").value
+        )
+        self.external_adapter: IsaacLabPolicyAdapter | None = None
+        self._source_obs_pub = None
+        self._twist_lin_vel: np.ndarray | None = None
+        self._twist_stamp: int | None = None
+        self._requires_base_lin_vel = False
+        if self.policy_kind == "external":
+            if not self.external_policy_contract:
+                raise ValueError(
+                    "policy_kind='external' requires external_policy_contract"
+                )
+            self.external_adapter = IsaacLabPolicyAdapter(
+                self.onnx_path,
+                self.external_policy_contract,
+                target_contract=self.contract,
+                allow_unverified_provenance=self.allow_unverified_provenance,
+            )
+            self.runner = self.external_adapter
+            self._requires_base_lin_vel = any(
+                term.name == "base_lin_vel"
+                for term in self.external_adapter.external_contract.observations.terms
+            )
+            self._source_obs_pub = self.create_publisher(
+                Float64MultiArray, "/g1/source_policy_obs", 10
+            )
+            self.create_subscription(
+                TwistStamped,
+                "/g1/pelvis_twist",
+                self._on_pelvis_twist,
+                10,
+            )
+        elif self.policy_kind == "native":
+            self.runner = OnnxPolicyRunner(self.onnx_path, contract=self.contract)
+        else:
+            raise ValueError(
+                f"unknown policy_kind {self.policy_kind!r}; expected 'native' or "
+                "'external'"
+            )
         self.prev_action = np.zeros(self.contract.num_joints, dtype=np.float32)
 
         self._joint_pos: np.ndarray | None = None
@@ -199,7 +269,8 @@ class OnnxPolicyNode(Node):
             f"control_rate_hz={self.control_rate_hz:.1f}, "
             f"enable_timer={self.enable_timer}, "
             f"use_cmd_vel_timeout={self.use_cmd_vel_timeout}, "
-            f"enable_disturbances={self.enable_disturbances}"
+            f"enable_disturbances={self.enable_disturbances}, "
+            f"policy_kind={self.policy_kind}"
         )
 
     @property
@@ -207,6 +278,19 @@ class OnnxPolicyNode(Node):
         if self._last_observation is None:
             return None
         return self._last_observation.copy()
+
+    @property
+    def external_contract(self):
+        if self.external_adapter is None:
+            return None
+        return self.external_adapter.external_contract
+
+    @property
+    def last_source_observation(self) -> np.ndarray | None:
+        if self.external_adapter is None:
+            return None
+        source = self.external_adapter.last_source_observation
+        return None if source is None else source.vector.copy()
 
     @property
     def noise_active(self) -> bool:
@@ -259,8 +343,12 @@ class OnnxPolicyNode(Node):
         self._imu_ang_vel = None
         self._joint_stamp = None
         self._imu_stamp = None
+        self._twist_lin_vel = None
+        self._twist_stamp = None
         self._last_processed_stamp = None
         self._last_observation = None
+        if self.external_adapter is not None:
+            self.external_adapter.reset_episode()
         if self._noise is not None:
             self._noise.deactivate()
             self._noise.reset(seed=0)
@@ -322,12 +410,19 @@ class OnnxPolicyNode(Node):
         )
 
     def _on_timer(self) -> None:
-        # Process each synchronized joint-state/IMU snapshot exactly once.
+        # Process each synchronized joint-state/IMU snapshot exactly once. An
+        # external policy that declares base_lin_vel also requires a pelvis twist
+        # from the same simulation timestamp.
         if (
             self._joint_stamp is None
             or self._imu_stamp is None
             or self._joint_stamp != self._imu_stamp
             or self._joint_stamp == self._last_processed_stamp
+        ):
+            return
+        if self._requires_base_lin_vel and (
+            self._twist_stamp is None
+            or self._twist_stamp != self._joint_stamp
         ):
             return
         try:
@@ -356,6 +451,12 @@ class OnnxPolicyNode(Node):
             or self._imu_ang_vel is None
         ):
             return None
+        if self._requires_base_lin_vel and (
+            self._twist_lin_vel is None
+            or self._twist_stamp is None
+            or self._twist_stamp != self._joint_stamp
+        ):
+            return None
 
         projected_gravity = compute_projected_gravity(self._imu_quat_wxyz)
         command = self._effective_cmd_vel()
@@ -373,7 +474,37 @@ class OnnxPolicyNode(Node):
         # the same ObservationNoiseModel used by the lockstep evaluator.
         if self._noise_active and self._noise is not None:
             observation = self._noise.transform(observation)
-        action = np.asarray(self.runner.predict(observation), dtype=np.float32)
+        if self.external_adapter is not None:
+            context = PolicyStepContext(
+                canonical_observation=observation,
+                cmd_vel=command.astype(np.float64),
+                joint_pos=self._joint_pos,
+                joint_vel=self._joint_vel,
+                base_quat_wxyz=self._imu_quat_wxyz,
+                base_lin_vel_body=self._twist_lin_vel,
+                base_ang_vel_body=self._imu_ang_vel,
+                projected_gravity=projected_gravity,
+                sim_time=(
+                    float(self._joint_stamp) * 1e-9
+                    if self._joint_stamp is not None
+                    else None
+                ),
+            )
+            action = np.asarray(
+                self.external_adapter.predict_from_context(context),
+                dtype=np.float32,
+            )
+        else:
+            action = np.asarray(
+                self.runner.predict(observation), dtype=np.float32
+            )
+        if action.shape != (self.contract.num_joints,):
+            raise ValueError(
+                f"policy action has shape {action.shape}, expected "
+                f"({self.contract.num_joints},)"
+            )
+        if not np.all(np.isfinite(action)):
+            raise ValueError("policy action contains non-finite values")
         self.prev_action = action.copy()
         self._last_observation = observation.copy()
         self._last_processed_stamp = self._joint_stamp
@@ -381,6 +512,14 @@ class OnnxPolicyNode(Node):
         obs_msg = Float64MultiArray()
         obs_msg.data = [float(value) for value in observation]
         self._policy_obs_pub.publish(obs_msg)
+        if self._source_obs_pub is not None:
+            source_observation = self.last_source_observation
+            if source_observation is not None:
+                source_msg = Float64MultiArray()
+                source_msg.data = [
+                    float(value) for value in source_observation
+                ]
+                self._source_obs_pub.publish(source_msg)
 
         cmd_msg = Float64MultiArray()
         cmd_msg.data = [float(value) for value in action]
@@ -480,6 +619,21 @@ class OnnxPolicyNode(Node):
             msg.header.stamp.nanosec
         )
 
+    def _on_pelvis_twist(self, msg: TwistStamped) -> None:
+        linear = np.array(
+            [msg.twist.linear.x, msg.twist.linear.y, msg.twist.linear.z],
+            dtype=np.float64,
+        )
+        if not np.all(np.isfinite(linear)):
+            self.get_logger().warning(
+                "ignoring /g1/pelvis_twist with non-finite values"
+            )
+            return
+        self._twist_lin_vel = linear
+        self._twist_stamp = int(msg.header.stamp.sec) * 1_000_000_000 + int(
+            msg.header.stamp.nanosec
+        )
+
     def _on_reset_policy(
         self, request: Trigger.Request, response: Trigger.Response
     ) -> Trigger.Response:
@@ -487,7 +641,8 @@ class OnnxPolicyNode(Node):
         self.reset_episode_state(publish=self.enable_disturbances)
         response.success = True
         response.message = (
-            "policy previous action, cached sensor stamps, and noise RNG reset"
+            "policy previous action, source-native actions/history, cached "
+            "sensor/twist stamps, and noise RNG reset"
         )
         self.get_logger().info("policy state reset via /g1/reset_policy")
         return response

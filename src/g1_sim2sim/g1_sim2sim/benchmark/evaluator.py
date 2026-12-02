@@ -96,6 +96,23 @@ def _policy_metadata(
             first.policy_sha256,
             dict(first.policy_provenance),
         )
+    if (
+        runner is not None
+        and getattr(runner, "external_contract", None) is not None
+        and hasattr(runner, "provenance_record")
+    ):
+        record = dict(runner.provenance_record())
+        return (
+            str(record.get("policy_id", "external_reference")),
+            "external_reference",
+            (
+                int(record["training_seed"])
+                if record.get("training_seed") is not None
+                else None
+            ),
+            record.get("policy_sha256"),
+            record,
+        )
     sidecar = getattr(runner, "sidecar", None) if runner is not None else None
     if sidecar is None:
         return (

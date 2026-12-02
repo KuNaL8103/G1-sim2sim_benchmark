@@ -24,6 +24,10 @@ setup(
             "share/" + package_name + "/configs/benchmark",
             glob("configs/benchmark/*.yaml"),
         ),
+        (
+            "share/" + package_name + "/configs/isaac_adapter",
+            glob("configs/isaac_adapter/*.yaml"),
+        ),
         ("share/" + package_name + "/launch", glob("launch/*.launch.py")),
     ],
     install_requires=[
@@ -51,6 +55,7 @@ setup(
             "g1_verify_parity = g1_sim2sim.parity.golden_trace:main",
             "g1_disturbance_smoke = g1_sim2sim.disturbances.smoke_eval:main",
             "g1_benchmark = g1_sim2sim.benchmark.cli:main",
+            "g1_reference = g1_sim2sim.adapters.cli:main",
         ],
     },
 )

@@ -1,0 +1,232 @@
+schema_version: "1.0"
+description: >-
+  Audited external G1 policy candidates. A candidate is recorded here only after
+  its repository, artifact bytes, deployment YAML, and training configuration
+  have been inspected. Compatibility statuses use the Task 9 vocabulary.
+  Rejection is not a judgement about policy quality; it records why the current
+  23-DoF target contract cannot execute the artifact without changing its
+  morphology or actuator semantics.
+
+calibrated_family:
+  description: >-
+    The 21 local ONNX artifacts are the deterministic fast_calibrated balance
+    controller family. They are not independently RL-trained and are not
+    external reference policies.
+  artifacts_dir: artifacts/policies
+  variants:
+    - baseline_none
+    - full_dr
+    - loo_no_friction
+    - loo_no_mass_com
+    - loo_no_actuator_pd
+    - loo_no_push
+    - loo_no_obs_noise
+  seeds: [101, 202, 303]
+  provenance_level: fast_calibrated
+  is_reinforcement_learning_policy: false
+  task10_group: calibrated_loo_family
+
+fixtures:
+  - fixture_id: synthetic_adapter_fixture_v1
+    policy_kind: synthetic_adapter_fixture
+    provenance_level: synthetic_adapter_fixture
+    training_backend: none
+    generation: tests/test_09_isaac_lab_adapter.py
+    is_reinforcement_learning_policy: false
+    notes: >-
+      Offline ONNX fixture for mapping, observation, action, reset, MuJoCo,
+      statistical-engine, cache, CLI, and ROS 2 integration tests. It never
+      counts as genuine external-policy transfer evidence.
+
+candidates:
+  - candidate_id: unitree_rl_lab_g1_23dof_velocity_v0
+    source_url: https://github.com/chenlockyer/unitree_rl_lab_g1_23dof
+    source_revision: f6937d0c8276d5070d9f93da2be0cfa6d2929d87
+    policy_added_in_revision: 92c23df80fe9
+    artifact_path: deploy/robots/g1_23dof/config/policy/velocity/v0/exported/policy.onnx
+    artifact_sha256: 4a6789ac4742c8ae3467422f3f6c9a0bb9e19be6f2a425c65a98e27f6ba8ccc3
+    deploy_config_path: deploy/robots/g1_23dof/config/policy/velocity/v0/params/deploy.yaml
+    deploy_config_sha256: 18e58d3618f41c78b84481184be55a669c6407058eeeea829cbdcdef33b2bd65
+    training_framework: isaac_lab
+    training_framework_version: "2.x (upstream unitree_rl_lab adaptation)"
+    training_backend: physx
+    training_task: Unitree-G1-23dof-Velocity
+    robot_model: unitree_g1_23dof_rev_1_0 (waist_yaw + wrist_roll variant)
+    source_observation_dim: 390
+    source_action_dim: 23
+    control_hz: 50.0
+    observation_history_length: 5
+    action_semantics: position_target
+    license: Apache-2.0
+    compatibility_status: requires_robot_model_change
+    reasons:
+      - The source 23-DoF roster has waist_yaw_joint plus left/right wrist_roll_joint and no waist_roll/waist_pitch joints.
+      - The target 23-DoF contract has waist_yaw/waist_roll/waist_pitch and no wrist joints. Only 21 of 23 joints share names.
+      - Truncating or remapping the four unmatched joints would invent target behavior and is rejected.
+      - Source PD gains also differ from the target profile (for example waist_yaw 200 vs 100, ankles 40 vs 300).
+    provenance_evidence: >-
+      The repository contains the training environment
+      (tasks/locomotion/robots/g1/23dof/velocity_env_cfg.py), the matching
+      deploy.yaml, and a committed ONNX artifact. The training config imports
+      isaaclab and uses PhysX-backed Isaac Sim. No training log, checkpoint hash
+      chain, or upstream source-engine trace is published with the ONNX file.
+    source_engine_evaluation_evidence: not_published
+    compatibility_note: >-
+      This is the strongest genuine Isaac Lab 23-DoF candidate found, but its
+      joint family is not the benchmark's custom 23-DoF model. It is retained as
+      a candidate rather than forced onto the target.
+
+  - candidate_id: unitree_rl_lab_g1_29dof_velocity_v0
+    source_url: https://github.com/unitreerobotics/unitree_rl_lab
+    source_revision: 4960b84732b0c2ec593dccbfe963fda1bcd7b1e3
+    artifact_path: deploy/robots/g1_29dof/config/policy/velocity/v0/exported/policy.onnx
+    artifact_sha256: 610c27e463a8f666aa50a06346678c00b4df3859f10b54bcc1f817c28251406f
+    deploy_config_path: deploy/robots/g1_29dof/config/policy/velocity/v0/params/deploy.yaml
+    deploy_config_sha256: 64b04c0596a7010f39f8ac6e9ec46dc750141063cdcf2d42c83ecc444e57bc63
+    training_framework: isaac_lab
+    training_framework_version: "2.x"
+    training_backend: physx
+    training_task: Unitree-G1-29dof-Velocity
+    robot_model: unitree_g1_29dof_rev_1_0
+    source_observation_dim: 480
+    source_action_dim: 29
+    control_hz: 50.0
+    observation_history_length: 5
+    action_semantics: position_target
+    license: Apache-2.0
+    compatibility_status: requires_robot_model_change
+    reasons:
+      - The source policy outputs 29 joint targets and expects a 29-joint 480-D observation history.
+      - The target simulator is a 23-DoF model with a 78-D observation. Six actions cannot be truncated and the additional observation semantics cannot be zero-padded.
+    provenance_evidence: >-
+      Official unitree_rl_lab deployment artifact with a matching deploy.yaml and
+      velocity environment. The repository is the primary upstream source for
+      Unitree Isaac Lab training. No source-engine trace is published.
+    source_engine_evaluation_evidence: not_published
+    compatibility_note: >-
+      A 29-DoF model backend would be a separate simulator extension, not a Task
+      9 adapter change.
+
+  - candidate_id: unitree_rl_gym_g1_12dof
+    source_url: https://github.com/unitreerobotics/unitree_rl_gym
+    source_revision: 276801e46c5d433564f24658bac64f254b7d2d4b
+    artifact_path: deploy/pre_train/g1/motion.pt
+    artifact_sha256: cf668f75b90d1abf73d2b87612a6e76bccc61ff7e083b63582d3f6aaa3c1759d
+    training_framework: isaac_gym
+    training_framework_version: "Isaac Gym Preview 4"
+    training_backend: physx
+    training_task: g1 (G1RoughCfg)
+    robot_model: g1_12dof (12 leg joints; fixed waist/arms)
+    source_observation_dim: 47
+    source_action_dim: 12
+    control_hz: 50.0
+    observation_history_length: 1
+    action_semantics: position_target
+    license: BSD-3-Clause
+    compatibility_status: requires_robot_model_change
+    reasons:
+      - The source robot is a 12-DoF legs-only morphology with explicit gait phase and no waist/arm actuation.
+      - The target 23-DoF model has actuated waist and arms; holding them at target defaults would be target behavior not defined by the source contract.
+      - The artifact is a TorchScript LSTM with internal hidden state; recurrent state export/reset is not implemented.
+    additional_blockers:
+      - recurrent_hidden_state
+      - morphology_12dof_vs_23dof
+      - TorchScript_only_no_upstream_ONNX
+    provenance_evidence: >-
+      Unitree's pretrained G1 policy is committed with the training config and a
+      MuJoCo deployment script. The training stack is Isaac Gym (PhysX), not
+      Isaac Lab. The TorchScript archive exposes an LSTM with 64 hidden units and
+      internal hidden/cell buffers.
+    source_engine_evaluation_evidence: not_published
+    compatibility_note: >-
+      TorchScript inspection was read-only; the artifact was not loaded into the
+      project environment. Recurrent export is out of Task 9 scope.
+
+  - candidate_id: unitree_rl_mjlab_g1_23dof_velocity
+    source_url: https://github.com/unitreerobotics/unitree_rl_mjlab
+    source_revision: f954f6e28d214153a340e43e475853cbcc16df88
+    artifact_path: deploy/robots/g1_23dof/config/policy/velocity/v0/exported/policy.onnx
+    artifact_sha256: null
+    deploy_config_sha256: 6ce7557e983eaebfc91d62faf7a38f78b13ee1cacc9202bd94f0fef4965d04ae
+    training_framework: mjlab
+    training_backend: mujoco_warp
+    training_task: Unitree-G1-23DOF-Flat
+    robot_model: unitree_g1_23dof_rev_1_0 (waist_yaw + wrist_roll variant)
+    source_observation_dim: 80
+    source_action_dim: 23
+    control_hz: 50.0
+    observation_history_length: 1
+    action_semantics: position_target
+    license: Apache-2.0
+    compatibility_status: artifact_unavailable
+    reasons:
+      - No ONNX or PyTorch checkpoint is committed for this deployment slot; only deploy.yaml is present.
+      - The mjlab 23-DoF model is the waist_yaw + wrist_roll variant, not the target waist-3/arm-8 variant.
+      - The training backend is MuJoCo Warp, not PhysX; it would not provide PhysX transfer evidence even if weights were available.
+    provenance_evidence: >-
+      Training task, constants, robot MJCF, and deploy YAML are public. The
+      policy slot is empty in the inspected revision.
+    source_engine_evaluation_evidence: not_available
+    compatibility_note: >-
+      This candidate would be useful for a MuJoCo/MuJoCo-Warp comparison, not
+      for a PhysX-to-MuJoCo transfer claim.
+
+  - candidate_id: isaac_lab_official_g1_velocity
+    source_url: https://github.com/isaac-sim/IsaacLab
+    source_revision: 467b34575a08c73e5da40b9e61f3c3a202221916
+    artifact_sha256: null
+    training_framework: isaac_lab
+    training_backend: physx
+    training_task: Isaac-Velocity-Flat-G1-v0 (user training required)
+    robot_model: unitree_g1_29dof (official asset)
+    compatibility_status: artifact_unavailable
+    reasons:
+      - The repository provides training environments and play/export scripts, not a committed G1 velocity checkpoint.
+      - Any exported policy would still target the 29-DoF official G1 morphology.
+    provenance_evidence: >-
+      Official framework documentation and environment registry. Training the
+      policy is a reproducible upstream command but is not a pre-existing
+      artifact and was not performed on this CPU-only host.
+    source_engine_evaluation_evidence: not_available
+    compatibility_note: >-
+      User training on suitable GPU hardware is the documented path to a genuine
+      checkpoint; Task 9 does not install Isaac Sim or Isaac Lab into the ROS 2
+      environment.
+
+  - candidate_id: apex_humanoid_g1
+    source_url: https://github.com/apex-humanoid/APEX-humanoid
+    source_revision: e606ff7186099e824a62d906688e48173a5ca66e
+    artifact_sha256: null
+    training_framework: isaac_lab
+    training_backend: physx
+    training_task: G1 crawl/walk/stand-up configuration
+    robot_model: Unitree G1 variant configured in the repository
+    compatibility_status: artifact_unavailable
+    reasons:
+      - Training configurations and reward/termination code are present, but no pretrained G1 policy artifact is committed.
+      - The G1 task configuration is a research morphology variant and would require an explicit compatibility audit.
+    provenance_evidence: >-
+      Source training configuration inspected. No checkpoint, export, or
+      source-engine trace published.
+    source_engine_evaluation_evidence: not_available
+
+  - candidate_id: gaitkeeper
+    source_url: https://github.com/dundysm/gaitkeeper
+    source_revision: a0111a4bc91cc9694124617f89c9d018eaf84bdf
+    artifact_sha256: null
+    training_framework: not_applicable
+    training_backend: unknown
+    training_task: policy auditing tool
+    robot_model: not_a_policy_artifacts_repository
+    compatibility_status: artifact_unavailable
+    reasons:
+      - gaitkeeper is an analysis/auditing tool, not a source of G1 policy weights.
+    provenance_evidence: >-
+      Repository documentation and readers for external policies inspected; no
+      policy artifact is published.
+    source_engine_evaluation_evidence: not_available
+
+unsupported_axes_note: >-
+  No genuine compatible external policy was acquired, so no genuine external
+  seven-axis evaluation or radius search was run. Synthetic fixtures exercise
+  the integration path only and are reported as fixture evidence.

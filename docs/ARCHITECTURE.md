@@ -1,6 +1,6 @@
 # Architecture — G1 Sim2Sim Robustness Benchmark
 
-Status: living design, bootstrap revision 0.8 (2026-12-02).
+Status: living design, bootstrap revision 0.9 (2026-12-02).
 
 This document is the design source of truth for the benchmark. `CLAUDE.md`
 contains the day-to-day commands and conventions; this file defines the system
@@ -104,12 +104,22 @@ src/g1_sim2sim/                     ament_python benchmark package
   g1_sim2sim/benchmark/evaluator.py batch evaluation + cache reuse (implemented)
   g1_sim2sim/benchmark/bisection.py grid-screened radius solver (implemented)
   g1_sim2sim/benchmark/cli.py       `g1_benchmark` CLI (implemented)
+  g1_sim2sim/inference/protocol.py  shared native/external runner protocol (implemented)
+  g1_sim2sim/inference/context.py   neutral PolicyStepContext (implemented)
+  g1_sim2sim/adapters/contract.py   external deployment contract + audit (implemented)
+  g1_sim2sim/adapters/mapping.py    joint/quaternion/frame mapping (implemented)
+  g1_sim2sim/adapters/observations.py source observation + history (implemented)
+  g1_sim2sim/adapters/actions.py    source-to-target action conversion (implemented)
+  g1_sim2sim/adapters/isaac_lab_adapter.py external runner (implemented)
+  g1_sim2sim/adapters/parity.py     Level A/B/C parity checks (implemented)
+  g1_sim2sim/adapters/registry.py   external reference registry (implemented)
+  g1_sim2sim/adapters/cli.py        `g1_reference` CLI (implemented)
+  configs/isaac_adapter/*.yaml      external schema + candidate audit (implemented)
   launch/sim_g1_stand.launch.py     standing simulation launch (implemented)
   launch/sim2sim_g1.launch.py       closed-loop sim + policy launch (implemented)
   g1_sim2sim/policy/                ONNX session + metadata loading (planned)
   g1_sim2sim/execution/             full benchmark runner + scenarios (planned)
   g1_sim2sim/robustness/            seed ledger, statistics, bisection (implemented in benchmark/)
-  g1_sim2sim/adapters/isaaclab/     metadata/parity adapter (planned)
   g1_sim2sim/results/               metrics + report writers (planned)
 
 tests/                              contract, sim/ROS, DR/trainer, ONNX, parity, closed-loop, disturbance, statistical suites
@@ -140,8 +150,11 @@ Rules:
   types/diagnostics.
 - `robustness/` consumes the lockstep `EpisodeResult`/`BenchmarkRunner`
   interface, never a concrete ROS node.
-- `adapters/isaaclab/` is optional; importing the package must not require
-  Isaac Lab to be installed.
+- `adapters/` may import the canonical contract, simulator state types,
+  ONNX Runtime, NumPy, Pydantic, and benchmark hashing helpers; it must not
+  import `rclpy` or Isaac Sim/Isaac Lab. Importing the package must not require
+  Isaac Lab to be installed. The external contract is separate from, and cannot
+  weaken, the canonical `G1Contract` or native `PolicyMetadataSidecar`.
 
 ## 4. Coordinates, frames, and units
 
@@ -425,7 +438,8 @@ Topic contract:
 | `/g1/imu` | `sensor_msgs/msg/Imu` | sim → policy/eval | 50 Hz | orientation `framequat` (w,x,y,z fields), angular velocity `gyro`, linear acceleration `accelerometer` |
 | `/g1/pelvis_twist` | `geometry_msgs/msg/TwistStamped` | sim → eval | 50 Hz | `frame_id=pelvis`, body-frame linear/angular velocity |
 | `/g1/joint_cmd` | `std_msgs/msg/Float64MultiArray` | policy → sim | 50 Hz | exactly 23 raw actions, canonical order; sim applies the PD law |
-| `/g1/policy_obs` | `std_msgs/msg/Float64MultiArray` | policy → eval | 50 Hz | exactly 78 values, introspected policy input |
+| `/g1/policy_obs` | `std_msgs/msg/Float64MultiArray` | policy → eval | 50 Hz | exactly 78 values, canonical policy input for native policies; canonical 78-D diagnostics for external policies |
+| `/g1/source_policy_obs` | `std_msgs/msg/Float64MultiArray` | policy → eval | 50 Hz | external-policy source-format observation; only published when `policy_kind:=external` |
 | `/g1/is_fallen` | `std_msgs/msg/Bool` | sim → eval | 50 Hz | `True` when pelvis height < 0.35 m or gravity tilt > 60° |
 | `/g1/disturbance_cmd` | `std_msgs/msg/String` | user/eval → controller | event | validated JSON: `{"axis":..., "severity":..., "seed":...}` or `{"command":"clear"}` |
 | `/g1/physics_disturbance_cmd` | `std_msgs/msg/String` | controller → sim | event | validated physics-axis JSON or clear |
@@ -440,7 +454,7 @@ Services:
 | Service | Type | Direction | Behavior |
 | --- | --- | --- | --- |
 | `/g1/reset_sim` | `std_srvs/srv/Trigger` | eval → sim | restore nominal disturbance parameters, reset MuJoCo to `home`, zero command, clear injector/delay/push state, publish fresh state and reset acknowledgement |
-| `/g1/reset_policy` | `std_srvs/srv/Trigger` | eval → policy | zero `prev_action`, clear cached joint/IMU/stamp state, reset the observation-noise RNG/configuration, publish reset acknowledgement |
+| `/g1/reset_policy` | `std_srvs/srv/Trigger` | eval → policy | zero `prev_action`, clear cached joint/IMU/twist/stamp state, reset source-native previous actions and observation history for external policies, reset the observation-noise RNG/configuration, publish reset acknowledgement |
 
 `/g1/joint_cmd` carries raw actions, not torques, so the ROS path cannot diverge
 from the PD implementation. The policy node validates command length and
@@ -496,7 +510,20 @@ ros2 launch g1_sim2sim sim2sim_g1.launch.py \
 ros2 topic pub --once /g1/disturbance_cmd std_msgs/msg/String \
   "{data: '{\"axis\":\"friction_scale\",\"severity\":0.3,\"seed\":101}'}"
 ros2 topic echo /g1/active_disturbance
+
+# Task 9 external policy mode (only with a validated contract)
+ros2 launch g1_sim2sim sim2sim_g1.launch.py \
+  policy_kind:=external \
+  onnx_path:=/absolute/path/reference.onnx \
+  external_policy_contract:=/absolute/path/reference_contract.yaml
 ```
+
+`policy_kind` defaults to `native`, so existing launch behavior is unchanged.
+`policy_kind:=external` rejects a missing ONNX path or contract before starting
+the graph. The policy node requires synchronized `/g1/joint_states`, `/g1/imu`,
+and (when the contract declares `base_lin_vel`) `/g1/pelvis_twist` stamps before
+inference; duplicate or stale stamps do not advance history. ROS Graph Mode is
+not bit-exact with lockstep and is not used for published scores.
 
 ### 9.4 ONNX export and deterministic inference
 
@@ -1124,9 +1151,19 @@ threshold, tracking thresholds, and documentation changes so compatible batches
 can reuse episodes.
 
 The implementation fingerprint hashes the relevant evaluator, disturbance,
-simulation, observation-contract, and inference source files; it does not rely
-on the Git commit and does not include docs. The model fingerprint recursively
-hashes included MJCF files and referenced assets.
+simulation, observation-contract, inference, and external-adapter source files;
+it does not rely on the Git commit and does not include docs. The model
+fingerprint recursively hashes included MJCF files and referenced assets.
+
+For an external adapted policy, `CacheIdentityContext` adds an
+`adapter_identity` mapping that includes the external-policy contract SHA-256,
+the source ONNX SHA-256, the source provenance identifier, compatibility status,
+the full adapter behavioral fingerprint, and the observation/action/mapping
+implementation hashes. Native-policy identity dictionaries omit that key
+entirely, so their Task 8 key shape is unchanged. Task 9 necessarily changes the
+implementation fingerprint because the evaluator and adapter files changed;
+existing native cache records are therefore invalidated rather than silently
+reused. Episode, batch, and search cache structure is otherwise unchanged.
 
 Batch identity includes ordered episode keys, requested count, confidence,
 acceptance mode/threshold, tracking thresholds, aggregation protocol, stats
@@ -1271,57 +1308,166 @@ ros2 run g1_sim2sim g1_benchmark radius \
   --cache-dir /tmp/opencode/g1_task8_cache --output /tmp/opencode/radius.json
 ```
 
-## 12. Isaac Lab cross-engine adapter
+## 12. External policy adapter (Task 9)
 
-Purpose: take an Isaac Lab / mjlab-trained policy artifact and evaluate it in the
-MuJoCo benchmark without silently changing its observation, action, or joint
-semantics.
+Purpose: evaluate an externally trained policy artifact in the MuJoCo benchmark
+without silently changing its observation, action, joint, or actuator semantics.
+The external contract is independent of the native `G1Contract` and
+`PolicyMetadataSidecar`; it cannot weaken or bypass either.
 
-### Inputs
+### 12.1 Contract boundary
 
-- ONNX policy (or a policy adapter that produces the same 23-D action).
-- `PolicyMetadataSidecar` JSON: policy name, `obs_dim`, joint names/order,
-  action scale, control rate, source, notes.
-- Optional training metadata: observation scales, PD gains, default pose, URDF/
-  USD asset hashes.
+`adapters/contract.py` defines `ExternalPolicyContract` with four explicit
+boundaries:
 
-### Validation pipeline
+- **Identity/provenance**: `policy_id`, source, provenance level
+  (`synthetic_adapter_fixture`, `externally_sourced_documented`,
+  `verified_isaac_lab_physx`, `unverified`), training framework/version, backend,
+  task, seed, source revision, ONNX/source-artifact hashes, license. Synthetic
+  provenance is forced to `training_backend='none'` and cannot claim PhysX.
+- **Robot/joints**: source and target model ids, source roster, explicit target
+  mapping, action/observation joint subsets, aliases, signs, position offsets,
+  source default pose, gains, torque/position/velocity limits, per-joint action
+  scales, and uncontrolled-target behavior.
+- **Observations**: ordered terms with frame, units, scale, offset, clipping,
+  scale/clip order, normalization embedding, history length/layout/initialization,
+  and quaternion convention.
+- **Inference/action**: ONNX names/shapes/dtypes, feed-forward vs history vs
+  recurrent architecture, control rate, quaternion convention, fixed frame
+  transform, position-target/velocity-target/torque semantics, and actuator
+  translation policy.
 
-1. Load the sidecar and validate against the contract:
-   `sidecar.validate_against(contract)`.
-2. Validate the ONNX input shape `(1, 78)` (or documented batch shape) and output
-   shape `(1, 23)`; reject dynamic shapes that cannot be fixed to one sample.
-3. Remap policy joint order to canonical order **by name**, never by positional
-   assumption. Reject missing, duplicate, or extra joints.
-4. Check action scale, control rate, and observation scales. A policy trained
-   with a different scale is not silently accepted; an explicit conversion
-   profile is required and recorded.
-5. Check the Isaac Lab asset against the MJCF: joint names/axes/limits, default
-   pose, link masses/inertias, foot geometry, floor friction. Tolerances are
-   reported as warnings or hard failures per field.
+Compatibility statuses are `compatible`,
+`compatible_with_explicit_adapter`, `requires_robot_model_change`,
+`requires_unsupported_observations`, `requires_unsupported_actuator_semantics`,
+`insufficient_metadata`, `unverified_training_backend`, and
+`artifact_unavailable`. Structural metadata errors fail closed. A source joint
+with no target counterpart is never mapped by truncation or zero-padding.
 
-### Parity harness
+### 12.2 Source observation reconstruction
+
+`PolicyStepContext` carries the noisy canonical 78-D observation, clean
+observation, raw joint state, base quaternion, body linear/angular velocity,
+projected gravity, command, simulation time, and optional source-native previous
+action. `SourceObservationBuilder` uses the canonical observation as the
+authoritative source for the four sensor terms it contains (angular velocity,
+gravity, joint position, joint velocity), so the Task 7 observation-noise
+realization is inherited exactly once. Additional terms (`base_lin_vel`,
+`quaternion`, `gait_phase`) come from raw state and are unnoised; a changed noise
+protocol is recorded as an evaluation-context difference instead of inventing
+noise magnitudes. Command and source previous action are never noised.
+
+Term processing is: physical quantity → source frame/order → source default
+offset → scale → clip → offset → history. The order of clip and scale is
+explicit (`scale_first`). Missing raw state raises an error; it is never replaced
+with zeros.
+
+History is an explicit oldest-to-newest buffer. `term_major` concatenates each
+term's full history; `frame_major` loops history frames and concatenates terms,
+matching the source deployment YAML's `use_gym_history` behavior. Initialization
+is `repeat_first` (source default) or `zeros`. History advances exactly once per
+control-step inference and resets with the episode.
+
+### 12.3 Joint, quaternion, and frame mapping
+
+`JointMapping` is built from explicit source/target name lists, with optional
+aliases, signs, and position offsets. Full mappings must be injective and
+bijective; target-side subsets are allowed only when the contract declares that
+uncontrolled target joints are held at their target default by canonical action
+0. An identity mapping is accepted when it is correct.
+
+Quaternion utilities support single and batched `wxyz`/`xyzw` conversion with
+exact component recovery, normalization, Hamilton multiplication, conjugation,
+and projection. A fixed target-body → source-body frame is a validated proper
+rotation matrix plus a consistent quaternion; `q_source = q_target ⊗ conj(q_frame)`.
+Component reordering alone is not a frame transform.
+
+### 12.4 Action translation and actuator compatibility
+
+`SourceActionConverter` reconstructs the native desired position first:
 
 ```text
-MuJoCo state trace ──► observation adapter ──► policy ──► action
-        │                                            │
-        └────────────── torque/PD parity ◄───────────┘
-                        │
-                rollout divergence report
+q_des_source = q_default_source + action_scale_source * action_source
+q_des_target = sign * q_des_source + position_offset
+action_target = (q_des_target - q_default_target) / action_scale_target
 ```
 
-- Replay a deterministic MuJoCo state/action trace through the Isaac Lab
-  observation functions and compare each of the six observation terms separately.
-- Compare actions for identical observations, then compare contract PD torque and
-  MuJoCo actuator torque.
-- Run short rollouts from identical initial states and report divergence in base
-  pose, joint positions, and applied torque.
-- Keep cross-engine differences explicit (contact solver, integrator, actuator
-  model, asset geometry). They are the sim2sim gap, not something to mask with
-  tolerance inflation.
+Target joints outside the controlled subset are set to target `q_default`
+(canonical action 0). Direct torque and velocity actions are rejected. Source
+control rate must equal 50 Hz. Per-joint source gains, damping, and torque limits
+are compared with target values: `strict` rejects material differences;
+`report_difference` runs with an explicit warning that the target PD law is used
+and results are not a bitwise source reproduction. The source-native previous
+action is tracked separately and stored in the source `prev_action` observation;
+it is never replaced by the converted canonical action, delayed action, or torque.
 
-The adapter is optional and lazily imported; the core package must install and
-test without Isaac Lab.
+### 12.5 Adapter execution and reset lifecycle
+
+`IsaacLabPolicyAdapter` verifies the artifact SHA-256, inspects and validates the
+ONNX graph signature, builds the mapping/observation/action components, and
+creates a deterministic single-thread CPU ONNX Runtime session
+(`ORT_SEQUENTIAL`, `ORT_ENABLE_ALL`, deterministic compute, no intra-op spinning).
+`predict(obs)` works only when the contract's complete observation can be built
+from the canonical 78-D vector; `predict_from_context(context)` is the full path.
+Both share one preprocessing/inference implementation.
+
+`reset_episode()` clears source previous actions, observation history, step
+counters, and diagnostics. `run_disturbed_episode` calls it before every real
+episode, so a cache hit never leaves state that contaminates a later uncached
+episode. The ROS policy node also calls it on `/g1/reset_policy` and on a
+backwards simulation timestamp.
+
+### 12.6 Disturbance semantics
+
+The adapter does not inspect disturbance identity or severity. The existing seven
+axes operate on the target simulator and canonical observation exactly as for
+native policies. For `obs_noise_scale`, the adapter inherits the target noise
+realization through the canonical observation slices; it does not apply a second
+noise transform. `cmd_vel` and source `prev_action` remain clean. If a source
+policy requires an additional sensor term whose noise is undefined by the
+seven-axis suite, that term is unnoised and the changed protocol is recorded. A
+source contract that cannot be fairly noised should be marked unsupported for
+that axis rather than compared silently. When an external contract runs with
+`actuators.translation='report_difference'`, `pd_kp_kd_drop` degrades the target
+PD profile, not the source profile; the adapter metadata marks that axis
+`target_profile_relative`, and its radius must not be presented as a
+source-actuator robustness measurement.
+
+### 12.7 Cache identity
+
+`CacheIdentityContext.from_sim_runner` detects an external adapter and adds an
+`adapter_identity` mapping containing the external contract SHA-256, actual ONNX
+SHA-256, contract-file SHA-256, compatibility status, provenance identifier,
+adapter behavioral fingerprint, and the mapping/observation/action/history/
+normalization/default-pose/actuator-profile/control-period inputs. Changing any
+of those invalidates dependent episode keys even when the ONNX bytes are
+unchanged. Native identity dictionaries omit the key and retain their prior
+shape. Task 9 changes the implementation fingerprint, so earlier native cache
+records are invalidated rather than silently reused.
+
+### 12.8 ROS 2 integration
+
+`policy_kind` selects `native` (default) or `external`. External mode requires
+`onnx_path` and `external_policy_contract`; it subscribes `/g1/pelvis_twist` when
+the contract declares `base_lin_vel`, gates inference on matching
+joint/IMU/twist stamps, publishes the canonical action on `/g1/joint_cmd`, keeps
+`/g1/policy_obs` as the 78-D canonical diagnostic, and adds
+`/g1/source_policy_obs` for the source-format observation. `/g1/reset_policy`
+clears source previous actions, history, cached twist/stamps, and noise state.
+An unsupported contract is rejected at startup. ROS Graph Mode remains an
+integration/demonstration path, not a bit-exact benchmark backend.
+
+### 12.9 Parity evidence levels
+
+`adapters/parity.py` separates Level A mathematical mapping checks, Level B
+independent source-observation reconstruction, Level C source-native inference
+parity, and Level D source-engine trace replay. Level D is unavailable unless
+genuine upstream traces are supplied; this project does not fabricate them.
+Synthetic fixtures prove infrastructure only. Genuine external-policy transfer is
+reported separately and is currently blocked because the available Unitree
+23-DoF policies use a different joint family (waist yaw + wrist roll) from this
+benchmark's custom 23-DoF model (waist yaw/roll/pitch, no wrists). See
+`docs/ISAAC_REFERENCE.md`.
 
 ## 13. Results and reproducibility
 
@@ -1376,9 +1522,17 @@ divergence source if the platform cannot guarantee it).
 | `evaluate_policy_batch` + cache replay | implemented, real MuJoCo tested |
 | Grid-screened bisection + non-monotonic/censoring/quantization handling | implemented, synthetic + real pilot tested |
 | `g1_benchmark` evaluate/radius CLI | implemented, 12 Task 8 tests; 70 total |
+| External policy contract + compatibility audit | implemented, validation/fault tests |
+| Joint/quaternion/frame mapping + source observation/history | implemented, independent parity < 1e-6 |
+| Source-to-target action conversion + separate previous action | implemented, target-preservation tests |
+| `IsaacLabPolicyAdapter` + deterministic inference/reset | implemented, synthetic fixture tested |
+| External cache identity + episode/batch/search integration | implemented, warm replay zero new episodes |
+| ROS 2 external mode + `/g1/source_policy_obs` + timestamp gating | implemented, fixture integration tested |
+| `g1_reference inspect/validate/register/parity/nominal/list` | implemented, tested |
+| Task 9 suite (10 primary + 1 audit regression; 81 total) | implemented, passing |
+| Genuine external policy acquisition / transfer validation | **blocked**: no compatible custom-23-DoF artifact found |
 | ROS 2 evaluator node | planned |
 | Task 10 full-matrix orchestrator / independent confirmation | planned |
-| Isaac Lab adapter / parity harness | planned |
 | Results/report CLI and CI | planned |
 
 When implementing a planned row, update this table and `CLAUDE.md` in the same

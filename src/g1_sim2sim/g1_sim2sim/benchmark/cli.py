@@ -43,6 +43,21 @@ def _add_common_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--policy-variant", default="full_dr")
     parser.add_argument("--policy-seed", type=int, default=101)
     parser.add_argument("--onnx-path", default="")
+    parser.add_argument(
+        "--external-contract",
+        default="",
+        help="validated external policy contract; switches to the external adapter",
+    )
+    parser.add_argument(
+        "--allow-unverified-provenance",
+        action="store_true",
+        help="permit an external contract whose provenance is unverified",
+    )
+    parser.add_argument(
+        "--allow-synthetic",
+        action="store_true",
+        help="permit a synthetic fixture (never genuine transfer evidence)",
+    )
     parser.add_argument("--axis", default=None)
     parser.add_argument("--n-trials", type=int, default=None)
     parser.add_argument("--duration", type=float, default=None)
@@ -450,17 +465,39 @@ def _prepare_runtime(
 ) -> tuple[
     G1MujocoSim,
     DisturbanceInjector,
-    OnnxPolicyRunner,
+    Any,
     ResultCache | None,
 ]:
-    onnx_path = resolve_onnx_path(
-        args.policy_variant,
-        args.policy_seed,
-        args.onnx_path or None,
-    )
+    if args.external_contract:
+        from ..adapters import IsaacLabPolicyAdapter
+
+        if not args.onnx_path:
+            raise ValueError(
+                "--external-contract requires --onnx-path for the external artifact"
+            )
+        runner = IsaacLabPolicyAdapter(
+            args.onnx_path,
+            args.external_contract,
+            allow_unverified_provenance=args.allow_unverified_provenance,
+        )
+        if (
+            runner.external_contract.identity.policy_provenance
+            == "synthetic_adapter_fixture"
+            and not args.allow_synthetic
+        ):
+            raise ValueError(
+                "refusing to score a synthetic adapter fixture without "
+                "--allow-synthetic"
+            )
+    else:
+        onnx_path = resolve_onnx_path(
+            args.policy_variant,
+            args.policy_seed,
+            args.onnx_path or None,
+        )
+        runner = OnnxPolicyRunner(onnx_path)
     sim = G1MujocoSim()
     injector = DisturbanceInjector(sim, disturbance_config)
-    runner = OnnxPolicyRunner(onnx_path)
     cache = None if args.no_cache else ResultCache(config.protocol.cache_dir)
     return sim, injector, runner, cache
 

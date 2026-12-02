@@ -1,0 +1,368 @@
+adapter_schema_version: '1.0'
+identity:
+  policy_id: schema_example_synthetic_not_a_policy
+  policy_source: synthetic://adapter-fixture
+  policy_provenance: synthetic_adapter_fixture
+  training_framework: synthetic
+  training_framework_version: '0'
+  training_backend: none
+  training_task: synthetic_adapter_fixture
+  training_seed: null
+  source_revision: synthetic
+  onnx_sha256: '0000000000000000000000000000000000000000000000000000000000000000'
+  source_artifact_sha256: ''
+  license: synthetic-test-fixture
+  adapter_schema_version: '1.0'
+  notes: Schema example only. This is not a trained policy. Replace the ONNX hash
+    and every source value with verified deployment metadata before use.
+robot:
+  source_robot_model: synthetic_source_robot
+  target_robot_model: unitree_g1_23dof
+  source_joint_names:
+  - right_elbow_joint
+  - right_shoulder_yaw_joint
+  - right_shoulder_roll_joint
+  - right_shoulder_pitch_joint
+  - left_elbow_joint
+  - left_shoulder_yaw_joint
+  - left_shoulder_roll_joint
+  - left_shoulder_pitch_joint
+  - waist_pitch_joint
+  - waist_roll_joint
+  - waist_yaw_joint
+  - right_ankle_roll_joint
+  - right_ankle_pitch_joint
+  - right_knee_joint
+  - right_hip_yaw_joint
+  - right_hip_roll_joint
+  - right_hip_pitch_joint
+  - left_ankle_roll_joint
+  - left_ankle_pitch_joint
+  - left_knee_joint
+  - left_hip_yaw_joint
+  - left_hip_roll_joint
+  - left_hip_pitch_joint
+  target_joint_names:
+  - right_elbow_joint
+  - right_shoulder_yaw_joint
+  - right_shoulder_roll_joint
+  - right_shoulder_pitch_joint
+  - left_elbow_joint
+  - left_shoulder_yaw_joint
+  - left_shoulder_roll_joint
+  - left_shoulder_pitch_joint
+  - waist_pitch_joint
+  - waist_roll_joint
+  - waist_yaw_joint
+  - right_ankle_roll_joint
+  - right_ankle_pitch_joint
+  - right_knee_joint
+  - right_hip_yaw_joint
+  - right_hip_roll_joint
+  - right_hip_pitch_joint
+  - left_ankle_roll_joint
+  - left_ankle_pitch_joint
+  - left_knee_joint
+  - left_hip_yaw_joint
+  - left_hip_roll_joint
+  - left_hip_pitch_joint
+  action_joint_names:
+  - right_elbow_joint
+  - right_shoulder_yaw_joint
+  - right_shoulder_roll_joint
+  - right_shoulder_pitch_joint
+  - left_elbow_joint
+  - left_shoulder_yaw_joint
+  - left_shoulder_roll_joint
+  - left_shoulder_pitch_joint
+  - waist_pitch_joint
+  - waist_roll_joint
+  - waist_yaw_joint
+  - right_ankle_roll_joint
+  - right_ankle_pitch_joint
+  - right_knee_joint
+  - right_hip_yaw_joint
+  - right_hip_roll_joint
+  - right_hip_pitch_joint
+  - left_ankle_roll_joint
+  - left_ankle_pitch_joint
+  - left_knee_joint
+  - left_hip_yaw_joint
+  - left_hip_roll_joint
+  - left_hip_pitch_joint
+  observation_joint_names:
+  - right_elbow_joint
+  - right_shoulder_yaw_joint
+  - right_shoulder_roll_joint
+  - right_shoulder_pitch_joint
+  - left_elbow_joint
+  - left_shoulder_yaw_joint
+  - left_shoulder_roll_joint
+  - left_shoulder_pitch_joint
+  - waist_pitch_joint
+  - waist_roll_joint
+  - waist_yaw_joint
+  - right_ankle_roll_joint
+  - right_ankle_pitch_joint
+  - right_knee_joint
+  - right_hip_yaw_joint
+  - right_hip_roll_joint
+  - right_hip_pitch_joint
+  - left_ankle_roll_joint
+  - left_ankle_pitch_joint
+  - left_knee_joint
+  - left_hip_yaw_joint
+  - left_hip_roll_joint
+  - left_hip_pitch_joint
+  joint_aliases: {}
+  joint_signs: {}
+  joint_position_offsets: {}
+  source_q_default:
+  - 0.0
+  - 0.0
+  - 0.0
+  - 0.0
+  - 0.0
+  - 0.0
+  - 0.0
+  - 0.0
+  - 0.0
+  - 0.0
+  - 0.0
+  - 0.0
+  - 0.0
+  - 0.0
+  - 0.0
+  - 0.0
+  - 0.0
+  - 0.0
+  - 0.0
+  - 0.0
+  - 0.0
+  - 0.0
+  - 0.0
+  source_kp:
+  - 40.0
+  - 40.0
+  - 40.0
+  - 40.0
+  - 40.0
+  - 40.0
+  - 40.0
+  - 40.0
+  - 100.0
+  - 100.0
+  - 100.0
+  - 40.0
+  - 300.0
+  - 150.0
+  - 100.0
+  - 100.0
+  - 100.0
+  - 40.0
+  - 300.0
+  - 150.0
+  - 100.0
+  - 100.0
+  - 100.0
+  source_kd:
+  - 1.0
+  - 1.0
+  - 1.0
+  - 1.0
+  - 1.0
+  - 1.0
+  - 1.0
+  - 1.0
+  - 2.0
+  - 2.0
+  - 2.0
+  - 2.0
+  - 6.0
+  - 4.0
+  - 2.0
+  - 2.0
+  - 2.0
+  - 2.0
+  - 6.0
+  - 4.0
+  - 2.0
+  - 2.0
+  - 2.0
+  source_tau_limit:
+  - 25.0
+  - 25.0
+  - 25.0
+  - 25.0
+  - 25.0
+  - 25.0
+  - 25.0
+  - 25.0
+  - 88.0
+  - 88.0
+  - 88.0
+  - 50.0
+  - 50.0
+  - 139.0
+  - 88.0
+  - 88.0
+  - 88.0
+  - 50.0
+  - 50.0
+  - 139.0
+  - 88.0
+  - 88.0
+  - 88.0
+  source_action_scale:
+  - 0.25
+  - 0.25
+  - 0.25
+  - 0.25
+  - 0.25
+  - 0.25
+  - 0.25
+  - 0.25
+  - 0.25
+  - 0.25
+  - 0.25
+  - 0.25
+  - 0.25
+  - 0.25
+  - 0.25
+  - 0.25
+  - 0.25
+  - 0.25
+  - 0.25
+  - 0.25
+  - 0.25
+  - 0.25
+  - 0.25
+  source_position_limits: null
+  source_velocity_limits: null
+  uncontrolled_target_joint_behavior: hold_default
+  notes: ''
+observations:
+  terms:
+  - name: base_ang_vel
+    dim: 3
+    frame: body
+    units: rad/s
+    scale: 0.2
+    offset: 0.0
+    clip: null
+    scale_first: false
+    normalization: none
+    history_length: 1
+    history_initialization: repeat_first
+    quaternion_convention: null
+    parameters: {}
+  - name: projected_gravity
+    dim: 3
+    frame: body
+    units: unitless
+    scale: 1.0
+    offset: 0.0
+    clip: null
+    scale_first: false
+    normalization: none
+    history_length: 1
+    history_initialization: repeat_first
+    quaternion_convention: null
+    parameters: {}
+  - name: velocity_command
+    dim: 3
+    frame: command
+    units: m/s,rad/s
+    scale:
+    - 1.0
+    - 1.0
+    - 0.5
+    offset: 0.0
+    clip: null
+    scale_first: false
+    normalization: none
+    history_length: 1
+    history_initialization: repeat_first
+    quaternion_convention: null
+    parameters: {}
+  - name: joint_pos_rel
+    dim: 23
+    frame: joint
+    units: rad
+    scale: 1.0
+    offset: 0.0
+    clip: null
+    scale_first: false
+    normalization: none
+    history_length: 1
+    history_initialization: repeat_first
+    quaternion_convention: null
+    parameters: {}
+  - name: joint_vel_rel
+    dim: 23
+    frame: joint
+    units: rad/s
+    scale: 0.05
+    offset: 0.0
+    clip: null
+    scale_first: false
+    normalization: none
+    history_length: 1
+    history_initialization: repeat_first
+    quaternion_convention: null
+    parameters: {}
+  - name: prev_action
+    dim: 23
+    frame: joint
+    units: normalized_action
+    scale: 1.0
+    offset: 0.0
+    clip: null
+    scale_first: false
+    normalization: none
+    history_length: 1
+    history_initialization: repeat_first
+    quaternion_convention: null
+    parameters: {}
+  history_layout: term_major
+  notes: ''
+action:
+  semantics: position_target
+  action_dim: 23
+  clip: null
+  clip_before_prev_action: true
+  notes: ''
+inference:
+  input_names:
+  - policy_obs
+  input_shapes:
+  - - 1
+    - 78
+  input_dtypes:
+  - float32
+  output_names:
+  - actions
+  output_shapes:
+  - - 1
+    - 23
+  output_dtypes:
+  - float32
+  normalization_embedded: true
+  architecture: feed_forward
+  recurrent_hidden_state_input: null
+  recurrent_hidden_state_output: null
+  control_hz: 50.0
+  quaternion_convention: wxyz
+  frame_transform:
+    target_to_source_rotation: null
+    target_to_source_quaternion_wxyz: null
+    notes: ''
+  notes: ''
+actuators:
+  translation: strict
+  kp_relative_tolerance: 1.0e-06
+  kd_relative_tolerance: 1.0e-06
+  tau_limit_relative_tolerance: 1.0e-06
+  notes: ''
+notes: Template contract for an external policy. The reversed joint order is illustrative;
+  derive the real order from the source deployment YAML.

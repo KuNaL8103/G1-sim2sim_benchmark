@@ -1,0 +1,13 @@
+# External reference weights are not redistributed by this repository.
+*.onnx
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.npz
+*.pkl
+*.json
+*.yaml
+*.yml
+!README.md
+!.gitignore

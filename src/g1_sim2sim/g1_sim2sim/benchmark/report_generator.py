@@ -472,6 +472,10 @@ def generate_report_bundle(
             "cells_completed_this_invocation": execution_summary.get(
                 "cells_completed_this_invocation"
             ),
+            "last_simulator_execution_cells_completed": execution_summary.get(
+                "last_simulator_execution_cells_completed"
+            ),
+            "runtime_sec_scope": execution_summary.get("runtime_sec_scope"),
             "simulator_episodes_executed_this_invocation": int(
                 execution_summary.get(
                     "invocation_simulator_episodes_executed", 0

@@ -554,8 +554,13 @@ def _report_command(
             "invocation_count": (checkpoint.get("usage") or {}).get(
                 "invocation_count"
             ),
-            "cells_completed_this_invocation": existing_execution.get(
-                "cells_completed_this_invocation"
+            "cells_completed_this_invocation": 0,
+            "last_simulator_execution_cells_completed": (
+                existing_execution.get("last_simulator_execution_cells_completed")
+                or existing_execution.get("cells_completed_this_invocation")
+            ),
+            "runtime_sec_scope": existing_execution.get(
+                "runtime_sec_scope", "last_simulator_execution"
             ),
             "cache_hits": existing_cache.get("hits", 0),
             "cache_misses": existing_cache.get("misses", 0),

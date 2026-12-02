@@ -63,10 +63,12 @@
     "budget_stop_reason": null,
     "cache_hits_this_invocation": 0,
     "cache_misses_this_invocation": 0,
-    "cells_completed_this_invocation": 145,
+    "cells_completed_this_invocation": 0,
     "invocation_count": 3,
+    "last_simulator_execution_cells_completed": 145,
     "replay_invocation": true,
     "runtime_sec": 2400.712005751,
+    "runtime_sec_scope": "last_simulator_execution",
     "simulator_episodes_executed_this_invocation": 0
   },
   "external_reference_status": {

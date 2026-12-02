@@ -663,9 +663,11 @@ def run_full_ablation_benchmark(
             "budget_limited": prior_execution.get("budget_limited", False),
             "budget_stop_reason": prior_execution.get("budget_stop_reason"),
             "invocation_count": prior_execution.get("invocation_count"),
-            "cells_completed_this_invocation": prior_execution.get(
+            "cells_completed_this_invocation": 0,
+            "last_simulator_execution_cells_completed": prior_execution.get(
                 "cells_completed_this_invocation"
             ),
+            "runtime_sec_scope": "last_simulator_execution",
             # A replay is not a new simulator execution; keep the last real
             # measured counters rather than overwriting them with zero.
             "cache_hits": prior_cache.get("hits", 0),
@@ -684,10 +686,12 @@ def run_full_ablation_benchmark(
     else:
         execution_summary = {
             "runtime_sec": elapsed(),
+            "runtime_sec_scope": "this_simulator_execution",
             "budget_limited": budget_limited,
             "budget_stop_reason": budget_stop_reason,
             "invocation_count": checkpoint.invocation_count,
             "cells_completed_this_invocation": invocation_cells,
+            "last_simulator_execution_cells_completed": None,
             "cache_hits": invocation_hits,
             "cache_misses": invocation_misses,
             "simulator_episodes_executed": invocation_episodes,

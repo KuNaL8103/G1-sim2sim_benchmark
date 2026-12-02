@@ -110,19 +110,31 @@ Verified target:
 - Matplotlib 3.11 (Task 10 figures)
 
 Python packages are not installed by `colcon`. A virtual environment with
-system site packages keeps ROS 2 Python visible:
+system site packages keeps ROS 2 Python visible. Ubuntu installations may need
+the `python3.12-venv` system package for the `venv` command; if `ensurepip` is
+unavailable, use an already configured Python 3.12 environment rather than
+modifying the system interpreter.
 
 ```bash
 cd G1_sim2sim_benchmark
 python3 -m venv --system-site-packages .venv
 source .venv/bin/activate
-python -m pip install mujoco "pydantic>=2" PyYAML pytest torch "onnx==1.17.0" onnxruntime matplotlib
+python -m pip install -c constraints.txt -r requirements.txt
 ```
 
+`constraints.txt` records the exact NumPy/SciPy/MuJoCo/ONNX Runtime versions
+used for the published benchmark and 94-test regression run. It is a
+reproducibility pin, not a minimum-version requirement. Installing without it
+can resolve a different NumPy/SciPy combination and is not a verified numerical
+environment.
+
 On PEP 668 systems, the repository's documented fallback is
-`python3 -m pip install --user --break-system-packages ...`; do not modify the
-system Python. Isaac Sim, Isaac Lab, a GPU, and physical robot hardware are not
-required for lockstep evaluation or synthetic adapter tests.
+`python3 -m pip install --user --break-system-packages -c constraints.txt -r requirements.txt`;
+do not modify the system Python. Isaac Sim, Isaac Lab, a GPU, and physical robot
+hardware are not required for lockstep evaluation or synthetic adapter tests.
+
+If you run the benchmark outside the repository root, set `G1_ARTIFACTS_DIR` to
+the absolute `artifacts/policies` directory (and optionally `G1_PROJECT_ROOT`).
 
 ## Quickstart
 
@@ -247,9 +259,10 @@ scores. A running graph does not by itself demonstrate sustained locomotion.
 The complete exploratory calibrated-family run (`full_exploratory`) finished
 with **147/147 policy-axis cells evaluated**, 21 policies, 3 calibration seeds,
 and 7 axes. Status coverage: 63 converged, 84 upper-bound-censored, 0
-non-monotonic, 0 nominal-failing, 0 invalid, 0 indeterminate. The run executed
-7,392 simulator episodes (7,288 in the final invocation) in 2,405 s; a 90-minute
-invocation budget was not reached.
+non-monotonic, 0 nominal-failing, 0 invalid, 0 indeterminate. The main
+invocation executed 7,288 simulator episodes in 2,405 s; including the
+104-episode pilot, **7,392 episodes** were simulated in approximately
+**2,444 s (~41 min)**. A 90-minute invocation budget was not reached.
 
 Key measured observations (exploratory only):
 

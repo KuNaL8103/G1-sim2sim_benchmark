@@ -1,0 +1,19 @@
+# Verified CPU benchmark environment (Ubuntu 24.04, Python 3.12, ROS 2 Jazzy).
+#
+# These are reproducibility pins for the environment in which the Task 10
+# exploratory run and 94-test regression suite were verified. They are not
+# minimum-version requirements; setup.py keeps the broader compatibility range.
+# Install with:
+#   python -m pip install -c constraints.txt -r requirements.txt
+# or pass the same constraint file to the documented pip command.
+
+numpy==1.26.4
+scipy==1.12.0
+mujoco==4.0.1
+onnx==1.17.0
+onnxruntime==1.31.1
+pydantic==2.14.4
+PyYAML==6.0.3
+pytest==7.4.4
+torch==2.6.0
+matplotlib==3.11.1

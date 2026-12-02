@@ -1,0 +1,12 @@
+# Python dependencies for the G1 Sim2Sim benchmark.
+# Use the verified pins with: python -m pip install -c constraints.txt -r requirements.txt
+mujoco>=3.2
+numpy
+onnx==1.17.0
+onnxruntime>=1.18
+pydantic>=2
+PyYAML
+pytest
+scipy>=1.12
+torch>=2.0
+matplotlib>=3.8

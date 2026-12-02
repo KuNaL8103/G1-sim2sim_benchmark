@@ -2,9 +2,10 @@
 
 Status: living design, revision 1.0 (2026-12-02).
 
-This document is the design source of truth for the benchmark. `CLAUDE.md`
-contains the day-to-day commands and conventions; this file defines the system
-boundaries and contracts that those commands exercise.
+This document is the design source of truth for the benchmark. The tracked
+`README.md` and `docs/BENCHMARK.md` contain day-to-day commands and usage
+conventions; this file defines the system boundaries and contracts that those
+commands exercise.
 
 ## 1. Goals and non-goals
 
@@ -938,7 +939,8 @@ resets MuJoCo, and publishes a reset acknowledgement. `/g1/reset_policy` zeroes
 configuration. A backwards JointState timestamp is treated as a simulator reset
 by the policy node, so timestamp-gated inference resumes instead of rejecting
 post-reset messages. Complete episode reset is the two-service sequence
-`/g1/reset_sim` then `/g1/reset_policy`; this is documented in `CLAUDE.md`.
+`/g1/reset_sim` then `/g1/reset_policy`; this is documented in section 9.3 and
+`docs/BENCHMARK.md`.
 
 ### 10.5.10 Lockstep vs. ROS 2 execution and scientific limitations
 
@@ -1690,16 +1692,17 @@ errors.
 ### 13.10 Task 10 completed exploratory evidence
 
 The primary `full_exploratory` run completed with 147/147 policy-axis cells,
-7,392 simulated episodes, and 2,405 s wall time (Run ID
-`g1-task10-full_exploratory-d40ed8a8d862`). Coverage was 63 converged and 84
-upper-bound-censored cells, with zero non-monotonic, nominal-failing, invalid,
-indeterminate, or missing cells. All five on-axis paired full-DR-minus-LOO
-differences were exactly zero and cross-axis differences were at most `0.0089`
-normalized, below the `0.05` resolution; the experiment therefore does not
-establish a meaningful factor ranking. Nominal forward tracking remained weak
-(mean achieved `vx ≈ 0.0080 m/s`, forward RMSE `0.2982 m/s`). Observation noise
-raised yaw RMSE to `1.215 rad/s` without falls. The 64-trial statistical profile
-and independent confirmation were not executed.
+7,392 simulated episodes including the 104-episode pilot, and a 2,405 s main
+invocation (~2,444 s total; Run ID `g1-task10-full_exploratory-d40ed8a8d862`).
+Coverage was 63 converged and 84 upper-bound-censored cells, with zero
+non-monotonic, nominal-failing, invalid, indeterminate, or missing cells. All
+five on-axis paired full-DR-minus-LOO differences were exactly zero and
+cross-axis differences were at most `0.0089` normalized, below the `0.05`
+resolution; the experiment therefore does not establish a meaningful factor
+ranking. Nominal forward tracking remained weak (mean achieved
+`vx ≈ 0.0080 m/s`, forward RMSE `0.2982 m/s`). Observation noise raised yaw RMSE
+to `1.215 rad/s` without falls. The 64-trial statistical profile and independent
+confirmation were not executed.
 
 ### 13.11 Scientific limitations
 
@@ -1799,5 +1802,5 @@ and cache counters are execution metadata and may differ.
 | Full-matrix orchestrator / independent confirmation | full-matrix orchestrator **implemented**; independent confirmation study not executed |
 | Results/report CLI and CI | results/report CLI **implemented**; CI not configured |
 
-When implementing a planned row, update this table and `CLAUDE.md` in the same
-change.
+When implementing a planned row, update this table and the tracked usage
+documentation in the same change.

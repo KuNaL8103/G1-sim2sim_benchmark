@@ -98,8 +98,8 @@
       "size_bytes": 238375
     },
     "tables/run_summary.json": {
-      "sha256": "ca0225ea25e7a998e04e4327db0db9ca1c8cc1ae6ee1dba1358389691a7046e2",
-      "size_bytes": 10726
+      "sha256": "1e2bebb5cf96fe6a98fb7af4ecdd2f38cad9b01de689a536c2ec0efc1ca1a4e5",
+      "size_bytes": 10830
     },
     "tables/severity_response.csv": {
       "sha256": "91b479932be58f75252db175e1affaf4441ae156cf04e0609cb2018ec87f8eb6",

@@ -256,10 +256,12 @@ is hardcoded into the Task 10 figures.
 
 For 8 trials, 4 s, 5 screening points and up to 9 evaluations, the configured
 maximum is `21 × 7 × 9 × 8 = 10,584` episodes; the screening-only workload is
-`21 × 7 × 5 × 8 = 5,880`. The completed Task 10 exploratory run executed 7,392
-episodes in 2,405 s (about 3.1 episodes/s including setup/reporting) on the
-current CPU host. These are measurements/estimates, not promises. The
-64-trial/10 s statistical matrix is much larger and remains a future run.
+`21 × 7 × 5 × 8 = 5,880`. The completed Task 10 exploratory run executed 7,288
+episodes in the main invocation (2,405 s) and 7,392 episodes including the
+104-episode pilot (~2,444 s total, about 3.0 episodes/s including
+setup/reporting) on the current CPU host. These are measurements/estimates, not
+promises. The 64-trial/10 s statistical matrix is much larger and remains a
+future run.
 
 ### Statistical assumptions
 
@@ -274,10 +276,17 @@ current CPU host. These are measurements/estimates, not promises. The
 ## Build
 
 ```bash
-cd /home/kunal/Python/G1_sim2sim_benchmark
+cd G1_sim2sim_benchmark
 source /opt/ros/jazzy/setup.bash
 colcon build --symlink-install
 source install/setup.bash
+```
+
+Install the verified Python environment before building if it is not already
+present:
+
+```bash
+python -m pip install -c constraints.txt -r requirements.txt
 ```
 
 The benchmark presets are installed at:

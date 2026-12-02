@@ -16,6 +16,10 @@ setup(
             ["configs/contract/g1_23dof_contract.yaml"],
         ),
         ("share/" + package_name + "/configs/dr", glob("configs/dr/*.yaml")),
+        (
+            "share/" + package_name + "/configs/disturbances",
+            glob("configs/disturbances/*.yaml"),
+        ),
         ("share/" + package_name + "/launch", glob("launch/*.launch.py")),
     ],
     install_requires=[
@@ -37,8 +41,10 @@ setup(
         "console_scripts": [
             "mujoco_sim_node = g1_sim2sim.ros_nodes.mujoco_sim_node:main",
             "onnx_policy_node = g1_sim2sim.ros_nodes.onnx_policy_node:main",
+            "disturbance_injector_node = g1_sim2sim.ros_nodes.disturbance_injector_node:main",
             "g1_export_policies = g1_sim2sim.export.onnx_exporter:main",
             "g1_verify_parity = g1_sim2sim.parity.golden_trace:main",
+            "g1_disturbance_smoke = g1_sim2sim.disturbances.smoke_eval:main",
         ],
     },
 )

@@ -1,0 +1,225 @@
+# Canonical seven-axis Sim2Sim evaluation disturbance configuration.
+#
+# Severity is a non-negative physical scalar in the axis's own units. Severity
+# 0.0 is always nominal (no disturbance). These axes are evaluation axes, not
+# the five Isaac Lab / mjlab training factors in configs/dr/*.yaml.
+#
+# The `mapping` block is the machine-readable severity -> effective-parameter
+# mapping consumed by g1_sim2sim.disturbances.injector. The `parameters` block
+# records the targets and defaults used to resolve the actual MJCF objects.
+schema_version: "1.0"
+
+axes:
+  friction_scale:
+    name: friction_scale
+    description: >-
+      Ground and foot-contact sliding-friction degradation. The sliding
+      friction coefficient of the floor and both foot geoms is scaled by
+      (1 - severity), preserving MuJoCo's default priority-equal average
+      mixing at the foot-floor contact pair.
+    unit: "dimensionless friction multiplier (1.0 = nominal)"
+    stress_direction: "decrease"
+    severity_min: 0.0
+    severity_max: 0.90
+    nominal_severity: 0.0
+    quantization: null
+    mapping:
+      kind: "friction_multiplier"
+      multiplier_at_zero: 1.0
+      multiplier_per_severity: -1.0
+    parameters:
+      target_geoms: ["floor", "left_foot_geom", "right_foot_geom"]
+      friction_component: 0
+      friction_component_name: "sliding"
+      mixing: "mujoco_default_priority_equal_average"
+    notes: >-
+      Only the sliding component (index 0) is scaled. Torsional and rolling
+      friction components remain nominal, matching the existing training DR
+      friction factor. No explicit contact-pair override or geom priority is
+      used by the model, so the effective contact friction is the mean of the
+      two scaled geom coefficients.
+
+  payload_mass_kg:
+    name: payload_mass_kg
+    description: >-
+      Additional torso payload mass with a requested forward/upward torso CoM
+      displacement. The added mass is lumped into torso_link and the inertia is
+      increased with a diagonal parallel-axis approximation.
+    unit: "kg"
+    stress_direction: "increase"
+    severity_min: 0.0
+    severity_max: 18.0
+    nominal_severity: 0.0
+    quantization: null
+    mapping:
+      kind: "payload_mass_com"
+      mass_offset_kg: 0.0
+      mass_slope_kg_per_unit: 1.0
+      com_x_m_per_kg: 0.008
+      com_y_m_per_kg: 0.0
+      com_z_m_per_kg: 0.012
+    parameters:
+      target_body: "torso_link"
+      inertia_model: "diagonal_parallel_axis_equivalent"
+    notes: >-
+      This is an equivalent lumped-payload perturbation, not an exact model of
+      a physically mounted payload. The added mass has no separate geometry or
+      rotational inertia; the torso inertia receives the diagonal part of the
+      parallel-axis term for the combined mass translated by the requested CoM
+      offset. Products of inertia are omitted because MuJoCo stores a diagonal
+      body inertia in the body frame. mj_setConst is called after mutation and
+      after restoration.
+
+  push_impulse_mps:
+    name: push_impulse_mps
+    description: >-
+      Deterministic horizontal pelvis velocity perturbations. This axis is an
+      imposed change in floating-base linear velocity (Delta v in m/s), not a
+      force in newtons and not a physical impulse in N*s.
+    unit: "m/s (Delta v)"
+    stress_direction: "bidirectional horizontal"
+    severity_min: 0.0
+    severity_max: 2.5
+    nominal_severity: 0.0
+    quantization: null
+    mapping:
+      kind: "velocity_push"
+      first_push_sec: 1.0
+      interval_sec: 2.0
+    parameters:
+      direction_frame: "world_horizontal_xy"
+      affected_velocity: "free_joint_translational_xy"
+    notes: >-
+      The push schedule is anchored to the simulation time at activation: the
+      first event is at activation_time + 1.0 s, then every 2.0 s. Directions
+      are drawn from a dedicated Generator seeded per episode. Only the two
+      free-joint translational velocity coordinates are changed; vertical and
+      rotational velocity are untouched. Events are triggered by simulation
+      time in the physics substep loop and are applied exactly once.
+
+  actuator_delay_ms:
+    name: actuator_delay_ms
+    description: >-
+      Command-to-actuator latency implemented as a physics-substep FIFO. A
+      request of D milliseconds delays the applied PD target by D nominal 1 ms
+      physics substeps, not D policy control steps.
+    unit: "ms"
+    stress_direction: "increase"
+    severity_min: 0.0
+    severity_max: 60.0
+    nominal_severity: 0.0
+    quantization: 1.0
+    mapping:
+      kind: "substep_delay"
+      milliseconds_per_substep: 1.0
+    parameters:
+      initial_action: "zero"
+      delay_scope: "physics_substep"
+    notes: >-
+      The policy still runs at 50 Hz and its raw action is held for the whole
+      control interval. The held action is inserted into the delay FIFO at
+      every physics substep, so a 20 ms request produces exactly 20 substeps of
+      latency. Requested and applied actions are tracked separately. The
+      observation contract's prev_action continues to carry the requested
+      policy action, never the delayed actuator action.
+
+  obs_noise_scale:
+    name: obs_noise_scale
+    description: >-
+      Seeded Gaussian noise on the 52 sensor-derived observation dimensions.
+      Standard deviations are expressed in scaled observation units and scale
+      linearly with severity.
+    unit: "dimensionless scale on per-feature standard deviations"
+    stress_direction: "increase"
+    severity_min: 0.0
+    severity_max: 5.0
+    nominal_severity: 0.0
+    quantization: null
+    mapping:
+      kind: "gaussian_observation_noise"
+      base_std:
+        ang_vel_std: 0.05
+        gravity_std: 0.02
+        dof_pos_std: 0.01
+        dof_vel_std: 0.05
+    parameters:
+      noise_space: "scaled_observation_units"
+      sensor_terms:
+        base_ang_vel: "ang_vel_std"
+        projected_gravity: "gravity_std"
+        dof_pos: "dof_pos_std"
+        dof_vel: "dof_vel_std"
+    notes: >-
+      The four sensor terms are resolved from the contract observation layout:
+      base_ang_vel [0:3], projected_gravity [3:6], dof_pos [9:32], and dof_vel
+      [32:55], exactly 52 dimensions. cmd_vel [6:9] and prev_action [55:78] are
+      never noised. Noise is injected exactly once per policy inference on a
+      copy of the observation. Because the contract scales ang_vel by 0.25 and
+      dof_vel by 0.05, these standard deviations are in scaled units, matching
+      the existing MjlabEnvironmentBridge behavior.
+
+  pd_kp_kd_drop:
+    name: pd_kp_kd_drop
+    description: >-
+      Actuator PD stiffness and damping degradation relative to the immutable
+      contract gains: Kp_eff = (1 - severity) * Kp_nominal and
+      Kd_eff = (1 - 0.5 * severity) * Kd_nominal.
+    unit: "dimensionless severity"
+    stress_direction: "decrease"
+    severity_min: 0.0
+    severity_max: 0.75
+    nominal_severity: 0.0
+    quantization: null
+    mapping:
+      kind: "pd_gain_scale"
+      kp_offset: 1.0
+      kp_slope: -1.0
+      kd_offset: 1.0
+      kd_slope: -0.5
+    parameters:
+      preserve_action_scale: true
+      preserve_torque_limits: true
+    notes: >-
+      Gains are applied through a temporary effective contract used only for
+      PD torque computation. The simulator contract and ONNX metadata are never
+      mutated. Action scale and per-joint torque limits are preserved, and the
+      clipped PD law is still evaluated at every physics substep. Repeated
+      application does not compound because gains are always derived from the
+      nominal snapshot.
+
+  solver_dt_scale:
+    name: solver_dt_scale
+    description: >-
+      Composite numerical-physics stress axis: larger MuJoCo timestep, fewer
+      solver iterations, and reduced impratio. Integer decimation is chosen so
+      each 50 Hz policy step still advances exactly 20 ms.
+    unit: "dimensionless timestep scale (requested dt = nominal_dt * (1 + severity))"
+    stress_direction: "increase"
+    severity_min: 0.0
+    severity_max: 4.0
+    nominal_severity: 0.0
+    quantization: null
+    mapping:
+      kind: "solver_composite"
+      timestep_offset: 1.0
+      timestep_slope: 1.0
+      iterations_divisor_offset: 1.0
+      iterations_divisor_slope: 2.0
+      iterations_min: 4
+      impratio_offset: 1.0
+      impratio_slope: -0.2
+      impratio_min: 1.0
+    parameters:
+      preserve_policy_period: true
+      policy_period_sec: 0.02
+    notes: >-
+      For positive severity the requested timestep is nominal_dt * (1 +
+      severity), in the range 1 ms to 5 ms. The effective decimation is
+      round(policy_period / requested_dt), and the effective timestep is
+      policy_period / effective_decimation. Integer decimation creates discrete
+      effective timestep levels; a small positive severity can therefore
+      quantize to the nominal timestep and become a no-op. Solver iterations
+      follow max(iterations_min, int(nominal_iterations / (1 + 2*severity))).
+      impratio follows max(impratio_min, nominal_impratio * (1 - 0.2*severity)).
+      This is a composite axis: it does not isolate timestep, iterations, or
+      impratio effects.

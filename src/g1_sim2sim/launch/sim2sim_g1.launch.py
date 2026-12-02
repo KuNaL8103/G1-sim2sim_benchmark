@@ -42,6 +42,12 @@ def generate_launch_description() -> LaunchDescription:
     seed_arg = DeclareLaunchArgument("seed", default_value="101")
     onnx_path_arg = DeclareLaunchArgument("onnx_path", default_value="")
     timeout_arg = DeclareLaunchArgument("use_cmd_vel_timeout", default_value="false")
+    disturbances_arg = DeclareLaunchArgument(
+        "enable_disturbances", default_value="false"
+    )
+    disturbance_config_arg = DeclareLaunchArgument(
+        "disturbance_config", default_value=""
+    )
 
     def launch_setup(context):
         policy_variant = LaunchConfiguration("policy_variant").perform(context)
@@ -50,9 +56,19 @@ def generate_launch_description() -> LaunchDescription:
         timeout_value = (
             LaunchConfiguration("use_cmd_vel_timeout").perform(context).strip().lower()
         )
+        disturbances_value = (
+            LaunchConfiguration("enable_disturbances")
+            .perform(context)
+            .strip()
+            .lower()
+        )
+        disturbance_config = LaunchConfiguration("disturbance_config").perform(
+            context
+        )
+        enable_disturbances = disturbances_value in ("true", "1", "yes", "on")
         resolved_onnx = resolve_onnx_path(policy_variant, seed, onnx_path)
 
-        return [
+        nodes = [
             Node(
                 package="g1_sim2sim",
                 executable="mujoco_sim_node",
@@ -62,6 +78,8 @@ def generate_launch_description() -> LaunchDescription:
                     {
                         "control_rate_hz": 50.0,
                         "enable_timer": True,
+                        "enable_disturbances": enable_disturbances,
+                        "disturbance_config_path": disturbance_config,
                     }
                 ],
             ),
@@ -78,10 +96,28 @@ def generate_launch_description() -> LaunchDescription:
                         "use_cmd_vel_timeout": timeout_value
                         in ("true", "1", "yes", "on"),
                         "cmd_vel_timeout_sec": 0.5,
+                        "enable_disturbances": enable_disturbances,
+                        "disturbance_config_path": disturbance_config,
                     }
                 ],
             ),
         ]
+        if enable_disturbances:
+            nodes.append(
+                Node(
+                    package="g1_sim2sim",
+                    executable="disturbance_injector_node",
+                    name="disturbance_injector_node",
+                    output="screen",
+                    parameters=[
+                        {
+                            "enable_timer": True,
+                            "disturbance_config_path": disturbance_config,
+                        }
+                    ],
+                )
+            )
+        return nodes
 
     return LaunchDescription(
         [
@@ -89,6 +125,8 @@ def generate_launch_description() -> LaunchDescription:
             seed_arg,
             onnx_path_arg,
             timeout_arg,
+            disturbances_arg,
+            disturbance_config_arg,
             OpaqueFunction(function=launch_setup),
         ]
     )

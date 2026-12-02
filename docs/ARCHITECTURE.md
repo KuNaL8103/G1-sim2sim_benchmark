@@ -1,6 +1,6 @@
 # Architecture — G1 Sim2Sim Robustness Benchmark
 
-Status: living design, bootstrap revision 0.6 (2026-12-02).
+Status: living design, bootstrap revision 0.7 (2026-12-02).
 
 This document is the design source of truth for the benchmark. `CLAUDE.md`
 contains the day-to-day commands and conventions; this file defines the system
@@ -79,24 +79,31 @@ src/g1_description/                 ament_cmake description package
 src/g1_sim2sim/                     ament_python benchmark package
   configs/contract/g1_23dof_contract.yaml
   configs/dr/*.yaml                 five-factor training variants (implemented)
+  configs/disturbances/axes_7.yaml  seven evaluation axes (implemented)
   g1_sim2sim/contract/schema.py     Pydantic contract + math (implemented)
   g1_sim2sim/sim/mujoco_env.py      CPU MuJoCo wrapper (implemented)
   g1_sim2sim/ros_nodes/mujoco_sim_node.py  sim node (implemented)
   g1_sim2sim/ros_nodes/onnx_policy_node.py ONNX policy node (implemented)
+  g1_sim2sim/ros_nodes/disturbance_injector_node.py  disturbance controller (implemented)
   g1_sim2sim/train/dr_config.py     DR schema + YAML loaders (implemented)
   g1_sim2sim/train/mjlab_wrapper.py bridge + policy family generator (implemented)
   g1_sim2sim/export/onnx_exporter.py checkpoint -> ONNX + sidecar (implemented)
   g1_sim2sim/inference/onnx_runner.py deterministic ORT runner (implemented)
   g1_sim2sim/parity/golden_trace.py trace recorder + verifier (implemented)
+  g1_sim2sim/disturbances/config.py axis schema + YAML loaders (implemented)
+  g1_sim2sim/disturbances/noise.py  shared observation-noise transform (implemented)
+  g1_sim2sim/disturbances/injector.py model/action/observation injection (implemented)
+  g1_sim2sim/disturbances/episode.py deterministic lockstep evaluator (implemented)
+  g1_sim2sim/disturbances/smoke_eval.py smoke CLI (implemented)
   launch/sim_g1_stand.launch.py     standing simulation launch (implemented)
   launch/sim2sim_g1.launch.py       closed-loop sim + policy launch (implemented)
   g1_sim2sim/policy/                ONNX session + metadata loading (planned)
-  g1_sim2sim/execution/             lockstep runner + scenarios (planned)
-  g1_sim2sim/robustness/            eval axes, bisection engine (planned)
+  g1_sim2sim/execution/             full benchmark runner + scenarios (planned)
+  g1_sim2sim/robustness/            seed ledger, statistics, bisection (planned)
   g1_sim2sim/adapters/isaaclab/     metadata/parity adapter (planned)
   g1_sim2sim/results/               metrics + report writers (planned)
 
-tests/                              contract, sim/ROS, DR/trainer, ONNX, parity, closed-loop suites
+tests/                              contract, sim/ROS, DR/trainer, ONNX, parity, closed-loop, disturbance suites
 artifacts/policies/                 21 exported ONNX + metadata sidecars
 artifacts/golden_traces/            seven seed-101 golden traces + JSON summaries
 results/                            generated run outputs; cache is git-ignored
@@ -114,8 +121,13 @@ Rules:
   runner; it must not import `rclpy`.
 - `policy/` may import `onnxruntime` and `contract/`; it must not import `rclpy`.
 - `execution/` composes `sim/` and `policy/` for Fast Lockstep Mode.
-- `ros_nodes/` adapts `execution/` primitives to DDS types/diagnostics.
-- `robustness/` consumes a `BenchmarkRunner` interface, never a concrete ROS node.
+- `disturbances/` may import `mujoco`, NumPy, the contract, the sim, and the
+  ONNX runner; it must not import `rclpy` or use wall-clock time for episode
+  metrics. The ROS controller is the only ROS-aware disturbance adapter.
+- `ros_nodes/` adapts `execution/`/`disturbances/` primitives to DDS
+  types/diagnostics.
+- `robustness/` consumes the lockstep `EpisodeResult`/`BenchmarkRunner`
+  interface, never a concrete ROS node.
 - `adapters/isaaclab/` is optional; importing the package must not require
   Isaac Lab to be installed.
 
@@ -307,13 +319,18 @@ One control step:
 2. Assemble the 78-D observation, including `prev_action` from the previous
    inference.
 3. Run the policy once (or use the scenario's scripted policy).
-4. Validate and store the new raw action as `prev_action`.
-5. For 20 physics substeps:
-   - compute PD torque from the held action and current state;
-   - write clipped torques to `data.ctrl`;
-   - apply any active disturbance wrench;
+4. Validate the new raw action and keep it as the requested `prev_action` for
+   the next observation.
+5. For 20 physics substeps (or the solver axis's effective decimation):
+   - pass the held action through the active delay FIFO, if any;
+   - apply any due seeded push event;
+   - compute PD torque from the applied action, current state, and effective
+     PD gains;
+   - clip torques to the contract limits and write `data.ctrl`;
    - call `mujoco.mj_step`.
-6. Advance simulation time by 0.02 s and log at the control boundary.
+6. Advance simulation time by 0.02 s and log at the control boundary. In
+   lockstep evaluation the observation copy is noised immediately before the
+   next inference.
 
 Reset uses the MJCF `home` keyframe, zeroes `qvel`, sets `prev_action = 0`, and
 seeds every random source from the run seed. No wall-clock value participates in
@@ -334,6 +351,7 @@ Both modes call the same:
 - `assemble_observation`
 - `compute_pd_target_torque`
 - contract validation and joint-order remapping
+- the validated seven-axis configuration and `ObservationNoiseModel`
 - success/fall detection and metrics
 
 Mode-specific code is limited to transport, scheduling, and diagnostics. A parity
@@ -365,7 +383,10 @@ for control_step in range(horizon_control):
 - No ROS middleware, no `/clock`, no message loss, no executor jitter.
 - Parallel evaluation uses one OS process per episode/worker with an explicit
   seed range; never share `MjData` or ONNX sessions across threads.
-- Intended command: `python -m g1_sim2sim.execution.lockstep ...` (planned).
+- Task 7 provides the deterministic disturbed-episode primitive
+  (`run_disturbed_episode`) and the `g1_disturbance_smoke` CLI. The full
+  benchmark/statistics runner and the `python -m g1_sim2sim.execution.lockstep`
+  command remain planned for Task 8.
 
 ### 9.3 ROS 2 Jazzy Graph Mode
 
@@ -373,12 +394,12 @@ Implemented nodes:
 
 | Node | Responsibility |
 | --- | --- |
-| `mujoco_sim_node` | owns `MjModel`/`MjData`, advances 1 kHz, publishes joint state/IMU/pelvis twist/fall status at 50 Hz, applies raw actions and reset service |
-| `onnx_policy_node` | clamps `/cmd_vel`, remaps joint state by name, builds the 78-D observation, runs ONNX once per matched state/IMU stamp, publishes raw actions and policy observation |
+| `mujoco_sim_node` | owns `MjModel`/`MjData`, advances 1 kHz, publishes joint state/IMU/pelvis twist/fall status at 50 Hz, applies raw actions, owns physics-side disturbance state, and provides `/g1/reset_sim` |
+| `onnx_policy_node` | clamps `/cmd_vel`, remaps joint state by name, builds the 78-D observation, optionally applies seeded observation noise, runs ONNX once per matched state/IMU stamp, publishes raw actions and policy observation, and provides `/g1/reset_policy` |
+| `disturbance_injector_node` | validates `/g1/disturbance_cmd`, routes physics vs. observation-noise commands, aggregates downstream acknowledgements, and publishes `/g1/active_disturbance` |
 
-Planned nodes: `g1_disturbance_node` (wrench scheduling) and `g1_eval_node`
-(episode orchestration/results). `/clock` publication is also planned; the
-current launch uses wall timers at 50 Hz.
+Planned nodes: `g1_eval_node` (episode orchestration/results). `/clock`
+publication is also planned; the current launch uses wall timers at 50 Hz.
 
 Topic contract:
 
@@ -391,15 +412,20 @@ Topic contract:
 | `/g1/joint_cmd` | `std_msgs/msg/Float64MultiArray` | policy → sim | 50 Hz | exactly 23 raw actions, canonical order; sim applies the PD law |
 | `/g1/policy_obs` | `std_msgs/msg/Float64MultiArray` | policy → eval | 50 Hz | exactly 78 values, introspected policy input |
 | `/g1/is_fallen` | `std_msgs/msg/Bool` | sim → eval | 50 Hz | `True` when pelvis height < 0.35 m or gravity tilt > 60° |
-| `/g1/disturbance_cmd` | `geometry_msgs/msg/WrenchStamped` | disturbance → sim | event / ≤50 Hz | planned; wrench in `pelvis` frame |
+| `/g1/disturbance_cmd` | `std_msgs/msg/String` | user/eval → controller | event | validated JSON: `{"axis":..., "severity":..., "seed":...}` or `{"command":"clear"}` |
+| `/g1/physics_disturbance_cmd` | `std_msgs/msg/String` | controller → sim | event | validated physics-axis JSON or clear |
+| `/g1/obs_noise_cmd` | `std_msgs/msg/String` | controller → policy | event | validated observation-noise JSON or clear |
+| `/g1/physics_disturbance_state` | `std_msgs/msg/String` | sim → controller | apply/reset + 1 Hz | applied physics state, effective parameters, push count |
+| `/g1/obs_noise_state` | `std_msgs/msg/String` | policy → controller | apply/reset | applied noise state and effective standard deviations |
+| `/g1/active_disturbance` | `std_msgs/msg/String` | controller → all | event + 1 Hz | aggregated status: pending/applied/inactive, revision, effective parameters |
 | `/clock` | `rosgraph_msgs/msg/Clock` | sim → all | 50 Hz | planned simulation-time clock |
 
 Services:
 
 | Service | Type | Direction | Behavior |
 | --- | --- | --- | --- |
-| `/g1/reset_sim` | `std_srvs/srv/Trigger` | eval → sim | reset MuJoCo to `home`, zero command, publish fresh state |
-| `/g1/reset_policy` | `std_srvs/srv/Trigger` | eval → policy | zero the policy `prev_action` |
+| `/g1/reset_sim` | `std_srvs/srv/Trigger` | eval → sim | restore nominal disturbance parameters, reset MuJoCo to `home`, zero command, clear injector/delay/push state, publish fresh state and reset acknowledgement |
+| `/g1/reset_policy` | `std_srvs/srv/Trigger` | eval → policy | zero `prev_action`, clear cached joint/IMU/stamp state, reset the observation-noise RNG/configuration, publish reset acknowledgement |
 
 `/g1/joint_cmd` carries raw actions, not torques, so the ROS path cannot diverge
 from the PD implementation. The policy node validates command length and
@@ -414,8 +440,13 @@ simulation state.
 Scheduling: `mujoco_sim_node` owns simulation stepping and timestamps each
 JointState/IMU pair with sim time. `onnx_policy_node` runs a 50 Hz timer but
 executes inference only once per matched `(joint_states, imu)` stamp, avoiding
-duplicate actions on stale state. The ROS graph is integration validation;
-published robustness scores are produced only by Fast Lockstep Mode.
+duplicate actions on stale state. A backwards joint-state timestamp is treated
+as a simulator reset: the policy clears `prev_action`, cached sensor stamps, and
+noise state so inference resumes instead of rejecting post-reset messages.
+`disturbance_injector_node` validates a command once, relays it on a distinct
+topic, and waits for the owning node's acknowledgement before reporting it as
+applied. The ROS graph is integration validation; published robustness scores
+are produced only by Fast Lockstep Mode.
 
 ROS publication mapping:
 
@@ -437,11 +468,19 @@ the 78-D observation deliberately does not use base position or linear velocity.
 Closed-loop teleop launch:
 
 ```bash
+# Task 6 integration mode (disturbances disabled by default)
 ros2 launch g1_sim2sim sim2sim_g1.launch.py policy_variant:=full_dr seed:=101
 # second terminal
 ros2 run teleop_twist_keyboard teleop_twist_keyboard
 # or:
 ros2 topic pub -r 10 /cmd_vel geometry_msgs/msg/Twist "{linear: {x: 0.4}}"
+
+# Task 7 live disturbance mode
+ros2 launch g1_sim2sim sim2sim_g1.launch.py \
+  policy_variant:=full_dr seed:=101 enable_disturbances:=true
+ros2 topic pub --once /g1/disturbance_cmd std_msgs/msg/String \
+  "{data: '{\"axis\":\"friction_scale\",\"severity\":0.3,\"seed\":101}'}"
+ros2 topic echo /g1/active_disturbance
 ```
 
 ### 9.4 ONNX export and deterministic inference
@@ -623,44 +662,275 @@ This mode is a deterministic calibration/regression path for the benchmark
 pipeline, not a substitute for a real mjlab/Isaac Lab training run. A real
 training job can produce the same ONNX/metadata contract later.
 
-### 10.4 Evaluation disturbance axes (seven, planned)
+### 10.4 Evaluation disturbance axes (seven, implemented)
 
-The robustness engine keeps seven evaluation axes, separate from the five
-training factors. Two axes (`joint_friction`, `actuator_latency`) are held out of
-the training schema by design and are evaluated across all configs.
+The seven evaluation axes are separate from the five training factors and are
+implemented in `configs/disturbances/axes_7.yaml`. Severity is expressed in the
+axis's own physical unit, not the earlier normalized `λ` convention:
+`friction_scale` is a multiplier loss, `payload_mass_kg` is kg,
+`push_impulse_mps` is a velocity change in m/s, `actuator_delay_ms` is ms,
+`obs_noise_scale` is a scale on the reference standard deviations,
+`pd_kp_kd_drop` is a gain-loss fraction, and `solver_dt_scale` is a timestep
+scale. Every axis has nominal severity `0.0`.
 
-| ID | Evaluation axis | Reference stress at `λ = 1` | Related training factor |
+| ID | Axis | Physical severity range | Related training factor |
 | ---: | --- | --- | --- |
-| 1 | `mass_inertia` | all body masses/inertias × 1.20; torso CoM offset ≤ 2 cm | `mass_com` |
-| 2 | `joint_friction` | damping × 2.0 and frictionloss +0.10 N·m on all hinges | — (evaluation only) |
-| 3 | `actuator_gain` | Kp/Kd × 0.70–1.30 with per-leg correlation | `actuator_pd` |
-| 4 | `actuator_latency` | one extra 20 ms control-step delay | — (evaluation only) |
-| 5 | `ground_friction` | foot-floor μ = 0.20 (nominal 1.00) | `friction` |
-| 6 | `external_push` | 50 N horizontal pulse for 0.2 s every 2 s at the pelvis | `push` |
-| 7 | `sensor_noise` | gyro σ = 0.02 rad/s, accel σ = 0.2 m/s², slow bias | `obs_noise` |
+| 1 | `friction_scale` | `[0.0, 0.90]` friction multiplier loss | `friction` |
+| 2 | `payload_mass_kg` | `[0.0, 18.0]` kg added torso mass | `mass_com` |
+| 3 | `push_impulse_mps` | `[0.0, 2.5]` m/s horizontal `Δv` | `push` |
+| 4 | `actuator_delay_ms` | `[0.0, 60.0]` ms, 1 ms quantization | `actuator_pd` (latency is evaluation-only) |
+| 5 | `obs_noise_scale` | `[0.0, 5.0]` scale on reference noise std | `obs_noise` |
+| 6 | `pd_kp_kd_drop` | `[0.0, 0.75]` stiffness loss | `actuator_pd` |
+| 7 | `solver_dt_scale` | `[0.0, 4.0]` timestep scale (1–5 ms) | — (evaluation-only numerical stress) |
 
-The normalized severity convention is unchanged: `λ = 0` nominal, `λ = 1`
-reference stress, `λ > 1` beyond-reference stress. Axis mappings must be
-continuous and deterministic for a given seed. Runtime training-factor sampling
-uses the Pydantic schema; evaluation-axis sampling will use the planned
-`DisturbanceAxis` interface with `sample(rng, severity)`, `reset()`, and
-per-substep hooks.
+Task 7 supports exactly one active axis per episode. Combined-axis and
+interaction experiments are outside its scope. Full detail, including the
+injection location and effective-parameter mapping, is in section 10.5.
+
+## 10.5 Implemented seven-axis Sim2Sim disturbance suite
+
+This section describes the Task 7 infrastructure. It is an evaluation tool, not
+evidence that any particular policy is robust.
+
+### 10.5.1 Shared configuration and model snapshots
+
+`DisturbanceAxisSpec` / `DisturbanceConfig` in
+`g1_sim2sim/disturbances/config.py` validate the YAML
+(`configs/disturbances/axes_7.yaml`). Validation rejects unknown axes, missing
+or extra canonical axes, non-finite or out-of-range severities, invalid bounds,
+negative values where prohibited, invalid mappings, and physically invalid
+effective parameters (e.g. non-positive friction or PD gains). A
+`DisturbanceCommand` Pydantic model validates the ROS JSON forms
+`{"axis":..., "severity":..., "seed":...}` and `{"command":"clear"}`; malformed
+JSON, unknown fields, unknown axes, NaN/Inf, and out-of-range values all raise
+`ValueError`.
+
+`DisturbanceInjector` snapshots the nominal model arrays it may touch at
+construction:
+
+- `geom_friction`
+- `body_mass`, `body_ipos`, `body_inertia`, `body_iquat`
+- `opt.timestep`, `opt.iterations`, `opt.impratio`
+- contract decimation, Kp, Kd, tau limits, action scale, and q_default
+
+Every mutation is computed from the snapshot, never from the current mutated
+value, so repeated application is idempotent. `clear_disturbances()` restores
+the snapshot exactly and resets delay buffers, push scheduling, counters, noise
+RNG, and active metadata; `reset(seed)` additionally restarts the episode seed.
+Clearing parameter changes does not undo physical displacement, so pose reset
+remains the job of `G1MujocoSim.reset()`. Applying a payload uses the actual
+MuJoCo `mj_setConst` workflow, but MuJoCo 4.0 copies `qpos0` into `data.qpos`
+inside that call; the injector saves and restores `qpos`, `qvel`, `ctrl`, and
+simulation time around the constant refresh so a live parameter change does not
+teleport the robot.
+
+### 10.5.2 Physics-substep hooks and execution order
+
+`G1MujocoSim.step()` retains the original nominal substep loop when no injector
+is attached or the active severity is a no-op. With an active disturbance it
+executes, for each effective physics substep:
+
+```text
+1. requested policy action (held for the whole 20 ms control interval)
+2. delay FIFO -> applied action
+3. due push event -> floating-base horizontal velocity change
+4. PD torque from current q, dq, applied action, and effective gains
+5. per-joint torque clipping to the unchanged contract limits
+6. mujoco.mj_step
+```
+
+At the next control boundary the observation is assembled from current state and
+the requested policy action remains in `prev_action`. Observation noise is then
+applied by the caller immediately before inference. This ordering preserves the
+existing zero-order-hold semantics: the policy still runs at 50 Hz, while PD is
+re-evaluated at every physics substep.
+
+### 10.5.3 Axis table
+
+| Axis | Severity range | Units | Effective parameter mapping | Injection location |
+| --- | --- | --- | --- | --- |
+| `friction_scale` | `[0.0, 0.90]` | dimensionless multiplier loss | `μ_sliding_eff = (1 - s) · μ_sliding_nominal` on floor, `left_foot_geom`, `right_foot_geom`; only component 0; priority-equal average contact mixing yields `0.95 · (1 - s)` at the foot-floor pair | MJCF `model.geom_friction[geom, 0]` |
+| `payload_mass_kg` | `[0.0, 18.0]` | kg | `m_eff = m_nom + s`; CoM shift `(0.008s, 0, 0.012s)` m; diagonal parallel-axis inertia addition for the combined mass | `torso_link` `body_mass`, `body_ipos`, `body_inertia` + `mj_setConst` |
+| `push_impulse_mps` | `[0.0, 2.5]` | m/s (`Δv`) | seeded horizontal direction; `qvel_xy += s · [cos θ, sin θ]`; first event at activation + 1.0 s, then every 2.0 s | free-joint translational `qvel[adr:adr+2]` in the substep hook |
+| `actuator_delay_ms` | `[0.0, 60.0]` | ms | `D_substeps = round(s / 1 ms)`; FIFO initialized with zero actions; requested action inserted every substep; delayed action drives PD | physics-substep action FIFO in the injector |
+| `obs_noise_scale` | `[0.0, 5.0]` | scale on reference std | `σ_eff = s · [0.05, 0.02, 0.01, 0.05]` in scaled observation units for ang_vel, gravity, dof_pos, dof_vel; exactly 52 sensor dimensions | observation copy immediately before ONNX inference, in both lockstep and ROS policy paths |
+| `pd_kp_kd_drop` | `[0.0, 0.75]` | stiffness-loss fraction | `Kp_eff = (1 - s)Kp_nom`; `Kd_eff = (1 - 0.5s)Kd_nom`; action scale and torque limits unchanged | temporary frozen contract copy used only for PD torque |
+| `solver_dt_scale` | `[0.0, 4.0]` | timestep scale | requested `dt = 0.001(1+s)` s; `N = round(0.02 / dt)`; effective `dt = 0.02 / N`; iterations `max(4, int(100 / (1+2s)))`; impratio `max(1, 10(1-0.2s))` | `model.opt.timestep`, `opt.iterations`, `opt.impratio` + effective decimation in the sim step loop |
+
+### 10.5.4 Actuator delay: requested vs applied action
+
+The delay FIFO has one slot per nominal 1 ms physics substep. At each substep the
+injector appends the current zero-order-held policy action and pops the oldest
+slot. A 20 ms request therefore delays the applied PD target by 20 substeps, not
+20 policy steps; a 25 ms request produces 25 substeps even though 25 ms is not a
+multiple of the 20 ms policy period. The FIFO starts with nominal zero actions.
+`last_requested_action` and `last_applied_action` are tracked separately, and
+`prev_action` in the 78-D observation remains the requested policy action.
+Clearing or resetting empties the FIFO.
+
+### 10.5.5 Observation noise and the 52-D sensor mask
+
+`ObservationNoiseModel` derives the sensor slices from
+`G1Contract.observation_slices`, so the mask is exactly:
+
+```text
+base_ang_vel        [0:3]    3
+projected_gravity   [3:6]    3
+dof_pos             [9:32]  23
+dof_vel             [32:55] 23
+                         = 52
+```
+
+`cmd_vel [6:9]` and `prev_action [55:78]` are never noised. Standard deviations
+are applied in **scaled observation units**, matching the existing
+`MjlabEnvironmentBridge`: `ang_vel_std=0.05` means 0.2 rad/s raw because the
+contract scales angular velocity by 0.25. The transform copies the observation,
+draws independent Gaussians in a fixed term order from a dedicated
+`numpy.random.Generator(seed)`, applies noise once per inference, and never
+touches simulator state. Severity zero returns a copy without consuming random
+numbers. The same class is used by `run_disturbed_episode` and by
+`onnx_policy_node`; the policy node applies it after canonical observation
+assembly and before the ONNX call.
+
+### 10.5.6 Seeded push scheduling
+
+The push direction is drawn from a dedicated Generator seeded per episode. The
+schedule is anchored to the simulation time at activation: first event at
+activation + 1.0 s, then every 2.0 s. Events are checked at the start of each
+physics substep using `data.time`, not wall clock. Each due event is recorded
+with scheduled time, actual application time, unit direction, and `Δv`, and is
+applied exactly once even if a timestep crosses the boundary. Only the two
+free-joint translational velocity coordinates are changed; vertical and
+rotational velocity are untouched by the injection. This axis is an imposed
+velocity change (`Δv` in m/s), not a force or an N·s impulse.
+
+### 10.5.7 Solver timestep and effective decimation
+
+The solver axis is a composite numerical-physics stress, not an isolated
+timestep experiment. For positive severity it changes all three of `timestep`,
+`iterations`, and `impratio`. Integer decimation creates discrete effective
+timestep levels: `N = round(0.020 / requested_dt)` and
+`effective_dt = 0.020 / N`, so the policy control period remains 20 ms within
+floating-point tolerance. A small positive severity can quantize to the nominal
+timestep and become a no-op; the injector reports `noop=true` in that case.
+Severity zero preserves the original `timestep`, `decimation`, `iterations`, and
+`impratio` exactly. The effective decimation is used only for the physics
+substep count; the policy still executes once per 20 ms. The `impratio` mapping
+is a documented heuristic based on the nominal value 10, not a calibrated
+friction-cone model.
+
+### 10.5.8 Deterministic lockstep episode evaluation
+
+`run_disturbed_episode(sim, runner, axis, severity, cmd_vel, duration_sec=4.0,
+seed=0)` is ROS-free and wall-clock-free. It:
+
+1. validates command, duration, seed, axis, and severity;
+2. clears the previous disturbance, restores nominal model parameters, resets
+   the simulator and `prev_action`, and re-arms the requested axis;
+3. runs the ONNX runner directly once per 20 ms control interval;
+4. applies observation noise on the observation copy immediately before
+   inference;
+5. advances the simulator by the correct number of physics substeps;
+6. records ground-truth body-frame velocity, applied torque norm, simulation
+   time, and fall status;
+7. terminates at the first fall, at the requested simulated duration, or on an
+   explicitly reported inference/numerical/simulation failure;
+8. restores nominal parameters and clears disturbance state in `finally`, even
+   when inference or simulation raises.
+
+The sampling convention is: post-step body-frame pelvis velocity at each control
+boundary is compared with the command held during that interval. `vx_rmse`,
+`vy_rmse`, and `wz_rmse` remain separate (m/s, m/s, rad/s) and are never combined
+into an unnormalized scalar. Early-fall episodes report metrics over the valid
+pre-fall trajectory plus survival time and executed-step count; a low pre-fall
+RMSE is not a success. Physical falls, numerical failures, inference errors, and
+simulator errors are distinguished in `termination_reason` and
+`failure_category`.
+
+`EpisodeResult` carries policy identity/provenance (`policy_id`,
+`variant_name`, `policy_seed`, `policy_sha256`, and a provenance record that
+marks the current family as deterministically calibrated rather than
+RL-trained), episode seed, axis, requested and effective severity, effective
+parameters, command, requested/simulated duration, survival/fall status, step
+count, the three RMSEs, mean applied torque norm, push events, requested/effective
+delay, effective timestep/decimation, a trajectory SHA-256, and an optional raw
+trace. Fixture hooks `initial_qpos_override`/`initial_qvel_override` support
+deterministic forced-fall tests. The result schema is the intended input to
+Task 8's seed ledger, statistical metrics, cache, and radius search.
+
+### 10.5.9 ROS 2 command routing, acknowledgement, and reset
+
+`disturbance_injector_node` is the single authoritative JSON validator and
+dispatcher. It never subscribes to or republishes `/g1/disturbance_cmd` itself:
+
+```text
+/g1/disturbance_cmd ──► validate once
+                         ├─ physics axes ──► /g1/physics_disturbance_cmd ──► mujoco_sim_node
+                         └─ obs noise ─────► /g1/obs_noise_cmd ──────────► onnx_policy_node
+```
+
+Each owning node applies the command and publishes an acknowledgement on
+`/g1/physics_disturbance_state` or `/g1/obs_noise_state`. The controller
+aggregates them into `/g1/active_disturbance` with `status`
+`pending`/`applied`/`inactive`, revision, effective parameters, push count,
+delay, timestep, and decimation. Observation noise is not reported as applied
+until the policy node acknowledges it. Only one axis is active: every apply
+sends a clear to the other side, and the global clear sends clear to both.
+
+`/g1/reset_sim` clears the physics injector, restores nominal model parameters,
+resets MuJoCo, and publishes a reset acknowledgement. `/g1/reset_policy` zeroes
+`prev_action`, clears cached joint/IMU/stamp state, and resets the noise RNG and
+configuration. A backwards JointState timestamp is treated as a simulator reset
+by the policy node, so timestamp-gated inference resumes instead of rejecting
+post-reset messages. Complete episode reset is the two-service sequence
+`/g1/reset_sim` then `/g1/reset_policy`; this is documented in `CLAUDE.md`.
+
+### 10.5.10 Lockstep vs. ROS 2 execution and scientific limitations
+
+Fast Lockstep Mode is the authoritative evaluation mode: one process, fixed
+simulation steps, no DDS scheduling, and deterministic episode seeds. ROS 2
+Graph Mode mirrors the same disturbance transforms and is used for integration
+and live demonstration, but separate processes and wall timers are not
+bit-exact with lockstep and must not be used for published robustness scores.
+
+The current policy family is a `fast_calibrated` deterministic controller
+represented as an MLP and exported to ONNX. It is **not** an independently
+reinforcement-learning-trained mjlab/Isaac Lab policy. Task 7 measures how this
+calibrated family responds to controlled disturbances; it does not establish
+that domain randomization causes robustness improvements. Specific limitations:
+
+- The axes are not guaranteed to degrade performance monotonically.
+- `full_dr` is not guaranteed to outperform any LOO variant; the smoke results
+  include cases where it does not.
+- CPU MuJoCo-to-CPU MuJoCo comparison does not establish a cross-engine physics
+  gap.
+- Short live demonstrations do not establish long-duration locomotion
+  stability.
+- The solver axis is composite; it does not isolate timestep, iteration, or
+  impratio effects.
+- The payload axis is an equivalent lumped mass/CoM/inertia perturbation, not an
+  exact model of a physically mounted payload.
+- Combined-axis interactions are not implemented in Task 7.
 
 ## 11. Robustness radius engine
 
 ### Definitions
 
-For policy π and axis i, let `p_i(λ)` be the episode success rate under severity
-λ, estimated with the same fixed episode seed suite. Let `p_min` be the required
-success probability (default 0.90). The robustness radius is
+Task 7's axes use physical severities `s_i` (kg, m/s, ms, etc.), not a
+normalized `λ`. For policy π and axis i, let `p_i(s)` be the episode success
+rate under physical severity `s`, estimated with the same fixed episode seed
+suite. Let `p_min` be the required success probability (default 0.90). The
+robustness radius is
 
 ```text
-r_i = max { λ ∈ [0, λ_max] : p_i(λ) ≥ p_min }
+r_i = max { s ∈ [0, s_max,i] : p_i(s) ≥ p_min }
 ```
 
 Each axis returns a lower-bound radius (`lo`), so reported values are
-conservative. `λ_max` is finite (default 4.0); a policy still passing there is
-reported as `≥ λ_max`, not as infinite.
+conservative. `s_max,i` is the finite upper bound from `axes_7.yaml`; a policy
+still passing there is reported as `≥ s_max,i`, not as infinite. A generic
+normalized tolerance is not meaningful across units, so Task 8 should use a
+per-axis tolerance such as 2% of `s_max,i`.
 
 ### Success criterion
 
@@ -681,15 +951,15 @@ changing them changes the meaning of a radius.
 ### Bisection algorithm
 
 ```text
-evaluate(policy, axis, λ, seeds) -> success_rate
+evaluate(policy, axis, s, seeds) -> success_rate
 
 if evaluate(0) < p_min:
     return UNSTABLE_AT_NOMINAL       # configuration bug; do not report a radius
 
-if evaluate(λ_max) >= p_min:
-    return λ_max                     # lower bound at domain limit
+if evaluate(s_max) >= p_min:
+    return s_max                     # lower bound at domain limit
 
-lo, hi = 0.0, λ_max
+lo, hi = 0.0, s_max
 while (hi - lo) > tol and iterations < max_iterations:
     mid = 0.5 * (lo + hi)
     if evaluate(mid) >= p_min:
@@ -702,31 +972,34 @@ return lo                            # conservative lower bound
 
 Implementation requirements:
 
-- Common random numbers: same seed set at every λ and across policies, so
-  differences reflect severity rather than noise.
+- Common random numbers: same seed set at every physical severity and across
+  policies, so differences reflect severity rather than noise.
 - Deterministic policy inference and simulator settings; isolated worker
   processes; no ROS.
-- `N` episodes per evaluation (default 64), `p_min = 0.90`, `tol = 0.02`,
-  `max_iterations = 10`, `λ_max = 4.0`; report Wilson intervals.
+- `N` episodes per evaluation (default 64), `p_min = 0.90`,
+  `tol = 0.02 · s_max,i`, `max_iterations = 10`; report Wilson intervals.
 - A monotonicity check is recorded for each axis. If the success curve is
   non-monotone, results are marked and the conservative lower bracket is used.
 - Evaluate in lockstep mode only. ROS Graph Mode runs the same scenarios for
   integration but is excluded from radius scores.
 - Scenarios: stand, forward 1.0 m/s, lateral 0.5 m/s, yaw 0.5 rad/s, and a
   mixed command; the radius vector is reported per axis and per scenario.
+- One axis is active per episode; combined-axis interactions are a later
+  extension.
 
 ### Reporting
 
 For each policy, report:
 
-- the 7-vector of per-axis radii (in normalized λ and, where meaningful, physical
-  units);
+- the 7-vector of per-axis radii in each axis's physical unit (kg, m/s, ms, ...);
 - minimum radius, geometric mean of positive radii, and nominal success rate;
 - scenario breakdown and confidence intervals;
 - failures with seed, time, state, and active axis value.
 
-No single scalar replaces the radius vector. A leaderboard may show
-`min_i r_i` and `geomean_i r_i` side by side.
+Because the axes have different units, a minimum or geometric mean across the
+raw physical radii is only a coarse summary. Report the per-axis vector as the
+primary result. No single scalar replaces it; a leaderboard may show a
+normalized-per-axis minimum/geometric mean alongside the physical vector.
 
 ## 12. Isaac Lab cross-engine adapter
 
@@ -820,10 +1093,16 @@ divergence source if the platform cannot guarantee it).
 | `onnx_policy_node` + `/g1/reset_policy` | implemented, remap/clamp/timeout tested |
 | Closed-loop `sim2sim_g1.launch.py` graph | implemented, live topic smoke verified |
 | Contract + sim/ROS + DR/trainer + ONNX + parity + closed-loop suite (46 tests) | implemented, passing |
-| Fast Lockstep runner CLI wired to ONNX | planned |
-| ROS 2 disturbance/evaluator nodes | planned |
-| Seven evaluation disturbance axes + sampler | planned (mapped in section 10.4) |
-| Bisection radius engine | planned (algorithm specified here) |
+| Seven-axis disturbance YAML + Pydantic schema | implemented, validation tested |
+| `DisturbanceInjector` model snapshot/restore + substep hooks | implemented, 7 axes tested |
+| Deterministic lockstep disturbed-episode evaluator + `EpisodeResult` | implemented, bitwise-repeatability tested |
+| ROS 2 `disturbance_injector_node` + command/ack/telemetry topics | implemented, live seven-axis verification passed |
+| `g1_disturbance_smoke` CLI | implemented, full_dr/baseline_none smoke runs completed |
+| Disturbance suite (12 primary tests; 58 total) | implemented, passing |
+| Fast Lockstep benchmark/statistics CLI | planned |
+| ROS 2 evaluator node | planned |
+| Seed ledger, statistical metrics, result cache | planned |
+| Bisection radius engine (physical severity, section 11) | planned |
 | Isaac Lab adapter / parity harness | planned |
 | Results/report CLI and CI | planned |
 

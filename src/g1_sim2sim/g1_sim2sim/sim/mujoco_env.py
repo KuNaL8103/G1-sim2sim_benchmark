@@ -12,10 +12,14 @@ import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import mujoco
 import numpy as np
 from numpy.typing import NDArray
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from ..disturbances.injector import DisturbanceInjector
 
 from ..contract.schema import (
     G1Contract,
@@ -139,6 +143,7 @@ class G1MujocoSim:
         self.rng = np.random.default_rng(None)
         self.prev_action = np.zeros(self._num_joints, dtype=np.float32)
         self.last_step_peak_torque = np.zeros(self._num_joints, dtype=np.float64)
+        self.disturbance_injector: DisturbanceInjector | None = None
         self.reset()
 
     @property
@@ -196,6 +201,28 @@ class G1MujocoSim:
         address = int(self.model.sensor_adr[sensor_id])
         return slice(address, address + dimension)
 
+    def attach_disturbance(self, injector: DisturbanceInjector) -> None:
+        """Attach the one disturbance injector that owns this simulator.
+
+        The injector constructor calls this method. A second, different
+        injector is rejected so two disturbance owners cannot mutate the same
+        model state concurrently.
+        """
+        if (
+            self.disturbance_injector is not None
+            and self.disturbance_injector is not injector
+        ):
+            raise ValueError("a different disturbance injector is already attached")
+        self.disturbance_injector = injector
+
+    def detach_disturbance(
+        self, injector: DisturbanceInjector | None = None
+    ) -> None:
+        """Detach the injector (optionally only if it is the given instance)."""
+        if injector is not None and self.disturbance_injector is not injector:
+            return
+        self.disturbance_injector = None
+
     def reset(
         self,
         seed: int | None = None,
@@ -224,7 +251,14 @@ class G1MujocoSim:
         return self.get_raw_state()
 
     def step(self, raw_action: np.ndarray) -> G1SimState:
-        """Advance one 50 Hz control interval of ``decimation`` physics steps."""
+        """Advance one 50 Hz control interval of ``decimation`` physics steps.
+
+        With no injector, or an injector at severity zero, the original nominal
+        loop is executed unchanged. With an active disturbance the overlapping
+        hooks run inside the same 1 kHz substep loop: the held policy action is
+        passed through the delay FIFO, due pushes are applied, the effective PD
+        gains are used, and torques are clipped exactly as in the nominal path.
+        """
         action = np.asarray(raw_action, dtype=np.float32).reshape(-1)
         if action.shape != (self._num_joints,):
             raise ValueError(
@@ -234,6 +268,19 @@ class G1MujocoSim:
         if not np.all(np.isfinite(action)):
             raise ValueError("raw_action contains non-finite values")
 
+        injector = self.disturbance_injector
+        if injector is None or injector.is_noop:
+            self._step_nominal(action)
+        else:
+            self._step_disturbed(action, injector)
+
+        # The observation contract's prev_action is always the requested policy
+        # action, never the delayed actuator action.
+        self.prev_action = action.copy()
+        return self.get_raw_state()
+
+    def _step_nominal(self, action: NDArray[np.float32]) -> None:
+        """Original unconditional contract PD loop (no disturbance hooks)."""
         self.last_step_peak_torque.fill(0.0)
         for _ in range(int(self.contract.decimation)):
             torque = compute_pd_target_torque(
@@ -250,8 +297,28 @@ class G1MujocoSim:
             )
             mujoco.mj_step(self.model, self.data)
 
-        self.prev_action = action.copy()
-        return self.get_raw_state()
+    def _step_disturbed(
+        self,
+        action: NDArray[np.float32],
+        injector: DisturbanceInjector,
+    ) -> None:
+        """Disturbance-aware substep loop with effective decimation."""
+        self.last_step_peak_torque.fill(0.0)
+        for _ in range(int(injector.effective_decimation)):
+            applied_action = injector.transform_action(action)
+            injector.before_physics_substep()
+            torque = injector.compute_torque(
+                self.data.qpos[self._qpos_joint_slice],
+                self.data.qvel[self._qvel_joint_slice],
+                applied_action,
+            )
+            self.data.ctrl[:] = torque
+            np.maximum(
+                self.last_step_peak_torque,
+                np.abs(torque),
+                out=self.last_step_peak_torque,
+            )
+            mujoco.mj_step(self.model, self.data)
 
     def step_control_decimated(self, raw_action: np.ndarray) -> G1SimState:
         """Alias for :meth:`step`; advances one 20 ms control interval."""
